@@ -84,7 +84,7 @@ Item {
       rulesTotal = m.total
       ruleErrors = m.errors
     } else if (m.type === "rules-changed") {
-      if (rulesWanted) requestRules()
+      requestRules()
     } else if (m.type === "rule-set") {
       link.ruleSet(m)
     } else if (m.type === "error") {
@@ -102,7 +102,7 @@ Item {
     onConnectionStateChanged: {
       // prompts belong to a connection: a new one starts with the daemon's hello
       if (!connected) link.prompts = []
-      else if (link.rulesWanted) link.requestRules()
+      else link.requestRules()             // the Rules tab shows their count
     }
   }
 

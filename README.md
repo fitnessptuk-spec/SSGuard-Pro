@@ -3,9 +3,12 @@
 > **SSGuard Pro** grows out of [SSGuard](https://github.com/fitnessptuk-spec/SSGuard) towards an
 > interactive application firewall: new outbound connections are held until a rule or
 > you allow or block them. Work in progress – see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
-> Phases 1–3 are in: the program behind every new outbound connection, rules
-> (`ssguard-pro rules`), a dry-run `shadow` mode, an `enforce` mode that blocks, and
-> **prompts in the bar** – allow or block, this time, until restart or always.
+> Phases 1–4 are in: the program behind every new outbound connection, rules
+> (`ssguard-pro rules`), a dry-run `shadow` mode, an `enforce` mode that blocks,
+> **prompts in the bar** – allow or block, this time, until restart or always – and
+> **host names** learned from DNS, with a rules view in the console.
+
+![SSGuard Pro 0.5.0: the network console, the firewall prompt, the alert list, the rules and the bar HUD](preview.png)
 
 **`ss -tunap`, but live.** Every few seconds SSGuard Pro snapshots the TCP/UDP socket table,
 detects **new connections and new listening ports**, scores the risk with rules
@@ -33,6 +36,18 @@ show a staged demo: ordinary traffic and one program from <code>/tmp</code> call
   <tr>
     <td align="center"><sub>The alert as a desktop notification</sub></td>
     <td align="center"><sub>The firewall asks before a program connects (<code>default_action = ask</code>)</sub></td>
+  </tr>
+  <tr>
+    <td colspan="2"><img src="docs/screenshots/alerts.png" alt="The console's alert list with every reason"></td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center"><sub>The alert list – click the red ALERTS count</sub></td>
+  </tr>
+  <tr>
+    <td colspan="2"><img src="docs/screenshots/rules.png" alt="The console's rules view: allow and block rules, yours can be flipped or deleted"></td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center"><sub>The firewall's rules – flip or delete your own; host names like <code>registry.ollama.ai</code></sub></td>
   </tr>
 </table>
 
