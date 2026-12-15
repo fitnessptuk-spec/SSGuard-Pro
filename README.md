@@ -3,8 +3,9 @@
 > **SSGuard Pro** grows out of [SSGuard](https://github.com/fitnessptuk-spec/SSGuard) towards an
 > interactive application firewall: new outbound connections are held until a rule or
 > you allow or block them. Work in progress – see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
-> Phase 1 is in: **shadow mode** names the program behind every new outbound connection
-> and logs what the firewall would ask – it never blocks anything yet.
+> Phases 1–2 are in: the program behind every new outbound connection, rules
+> (`ssguard-pro rules`), a dry-run `shadow` mode and an `enforce` mode that blocks.
+> Prompts in the bar come next.
 
 **`ss -tunap`, but live.** Every few seconds SSGuard Pro snapshots the TCP/UDP socket table,
 detects **new connections and new listening ports**, scores the risk with rules
@@ -261,37 +262,70 @@ Without the group the file falls back to `0600`. The group is set by `state_grou
 > Text fields (e.g. the process name) come from the programs being watched, i.e.
 > potentially from an intruder — display them as plain text, never as HTML/markup.
 
-## Firewall – shadow mode (phase 1)
+## Firewall
 
 SSGuard Pro is growing an interactive application firewall (see
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)). Phase 1 runs it in **shadow mode**: nftables
-hands the first packet of every new outbound TCP/UDP connection to SSGuard Pro, which works
-out the program behind it and **always lets it through**. The first time a program reaches
-a destination you get a `WOULD_ASK` event – the prompt the firewall would show later.
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)). nftables hands it the first packet of every
+new outbound TCP/UDP connection; it works out the program behind it (exe, systemd unit,
+user), checks your rules and answers. Prompts in the bar come in phase 3 – until then,
+connections without a rule get `default_action`.
+
+| `[firewall] mode` | what happens |
+|---|---|
+| `off` (default) | monitoring only |
+| `shadow` | a dry run: rules are checked, **nothing is blocked**; `WOULD_ASK` / `WOULD_BLOCK` events |
+| `enforce` | what a rule (or `default_action = deny`) denies is refused at once (`BLOCKED` events) |
 
 ```bash
 sudo ./bin/ssguard-pro --firewall shadow                 # live view with a 🛡 firewall line
-sudo ./bin/ssguard-pro --firewall shadow --mode stream   # WOULD-ASK lines, one per new destination
+sudo ./bin/ssguard-pro --firewall enforce --mode stream  # BLOCKED / WOULD-ASK lines
 ```
 
-For the service, set `mode = shadow` in the `[firewall]` section of
-`/etc/ssguard-pro/ssguard-pro.conf` and restart it. The state file then carries a
-`firewall` object: new flows, how many were tied to a program (`identified_pct`), how
-(`methods`), lookup latency (`lat_avg_ms`, `lat_p95_ms`) and how many prompts there would
-have been (`would_ask`).
+For the service, set `mode` in the `[firewall]` section of `/etc/ssguard-pro/ssguard-pro.conf`
+and restart it. A blocked program gets "connection refused" straight away (TCP reset,
+ICMP for UDP), not a two-minute timeout.
 
-Shadow mode is built to stay out of the way:
+### Rules
 
-- it is **fail-open**: the queue rule has `bypass`, so if SSGuard Pro stops or crashes the
-  kernel lets traffic through; a clean stop deletes the `inet ssguard_pro` table, and the
-  service deletes it after a crash too;
-- only the first packet of a connection waits (≈ 0.1–2 ms while the program is looked up);
-  everything after it is handled by conntrack alone;
-- loopback traffic is not queued, and neither is SSGuard Pro's own traffic when it runs as
-  the service.
+```bash
+ssguard-pro rules list
+sudo ssguard-pro rules add allow --exe /usr/bin/ollama --port 443 --proto tcp
+sudo ssguard-pro rules add deny  --exe llama-server              # a command name is resolved
+sudo ssguard-pro rules add deny  --exe /usr/bin/curl --to 203.0.113.0/24 --for 2h
+sudo ssguard-pro rules add allow --unit systemd-timesyncd.service --port 123 --proto udp
+sudo ssguard-pro rules delete <id>
+ssguard-pro rules test --exe /usr/bin/ollama --to 104.18.1.1 --port 443   # which rule decides?
+```
 
-Known limit: a program that sends one UDP packet and exits at once can be gone before the
-lookup – the event then names only its user (`socket-only` / `uid-only` in `methods`).
+Rules are JSON files in `/etc/ssguard-pro/rules.d/` (`rules add` writes `50-local.json`;
+edit them by hand if you like). The running service reloads them within one interval.
+A rule names a program (`exe` – a path, `*` allowed – or `unit` or `user`, or none for
+every program), optionally a destination (`cidr`, `port`, `proto`) and optionally an end
+(`until`). When several match: more conditions win, then exe over unit over user, then
+the narrower network, and on a full tie deny beats allow. `00-system.json` (installed
+once, never overwritten) allows DNS, NTP and DHCP, so `default_action = deny` does not
+cut the network. Host names in rules arrive in phase 4.
+
+As root, rule files (and every directory above them) must be owned by root and not
+writable by others, like the config file.
+
+### Safety
+
+- **fail-open by default:** the queue rule has `bypass`, so if SSGuard Pro stops or
+  crashes the kernel lets traffic through; a clean stop deletes the `inet ssguard_pro`
+  table, and the service deletes it after a crash too.
+- **`fail_closed = on`** (enforce only): no bypass, a full queue drops, errors deny, and
+  after a crash the table stays – new connections fail until the service is back.
+  A clean stop still opens everything. To open by hand: `sudo nft delete table inet ssguard_pro`.
+- Only the first packet of a connection waits (≈ 0.1–2 ms); loopback is never queued,
+  nor SSGuard Pro's own traffic when it runs as the service.
+
+Known limits: a program that sends one UDP packet and exits at once can be gone before
+the lookup – only its user is known, so only `user` rules and the default apply to it.
+Rules for an interpreter (`/usr/bin/python3`, `node`) cover every script it runs.
+
+The state file carries a `firewall` object: mode, rules, flows, how many were tied to a
+program (`identified_pct`, `methods`), lookup latency, `allowed` / `denied`, `would_ask`.
 
 ## Log and hook
 
@@ -350,10 +384,11 @@ ssguard_pro/     modules: snapshot (parsing ss), classify (rules), watcher (loop
                  state.json), intel (context), mmdb (offline IP database reader),
                  geoupdate (DB-IP download), baseline (learning mode), events,
                  alerts (notify/log/hook), ui (live/stream), cli, config;
-                 firewall (nftables + shadow mode), nfqueue and netlink (the queue
-                 over netlink), sockdiag (packet → socket → process)
+                 firewall (nftables, shadow/enforce), rules + rulescli (rule files,
+                 `ssguard-pro rules`), nfqueue and netlink (the queue over netlink),
+                 sockdiag (packet → socket → process)
 bin/ssguard-pro      launcher (repository + system install)
-config/          example configuration
+config/          example configuration, rules.d/00-system.json (DNS, NTP, DHCP)
 packaging/       systemd units (the service, the monthly geo database update)
 tests/           unit tests (Python: python3 -m unittest discover -s tests,
                  plugin logic: node --test tests/plugin); the firewall test runs

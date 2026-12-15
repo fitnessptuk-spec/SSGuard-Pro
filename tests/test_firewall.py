@@ -14,9 +14,10 @@ from pathlib import Path
 
 from ssguard_pro import netlink, nfqueue
 from ssguard_pro.config import Config, load_config
-from ssguard_pro.firewall import (Flow, Identifier, ShadowFirewall, ShadowStats, own_service_cgroup,
+from ssguard_pro.firewall import (Flow, Identifier, Firewall, FirewallStats, own_service_cgroup,
                                   ruleset)
 from ssguard_pro.nfqueue import Queued, parse_ip, parse_packet_message
+from ssguard_pro.rules import Decision
 from ssguard_pro.snapshot import Process
 from ssguard_pro.sockdiag import SocketOwners, proc_net_lookup
 from ssguard_pro.ui import firewall_line
@@ -232,15 +233,17 @@ class RulesetTest(unittest.TestCase):
         self.assertIsNone(own_service_cgroup("0::/system.slice/ssguard.service\n"))
 
 
-def _flow(exe="/usr/bin/ollama", daddr="1.2.3.4", dport=443, sport=40000, method="diag", ms=1.0):
+def _flow(exe="/usr/bin/ollama", daddr="1.2.3.4", dport=443, sport=40000, method="diag", ms=1.0,
+          decision=None):
     p = Process(pid=10, name=Path(exe).name, exe=exe) if exe else None
     return Flow(ts=time.time(), proto="tcp", saddr="10.0.0.5", sport=sport, daddr=daddr, dport=dport,
-                uid=1000, pid=10 if exe else None, process=p, method=method, identify_ms=ms)
+                uid=1000, pid=10 if exe else None, process=p, method=method, identify_ms=ms,
+                decision=decision or Decision("allow"))
 
 
 class ShadowRecordTest(unittest.TestCase):
     def test_first_flow_per_program_and_destination(self):
-        fw = ShadowFirewall()
+        fw = Firewall()
         fw._record(_flow(sport=1))
         fw._record(_flow(sport=2))                       # same program, same destination
         fw._record(_flow(sport=3, daddr="5.6.7.8"))
@@ -253,13 +256,13 @@ class ShadowRecordTest(unittest.TestCase):
         self.assertEqual(s["mode"], "shadow")
 
     def test_stats(self):
-        st = ShadowStats()
+        st = FirewallStats()
         for ms, method in ((1, "diag"), (2, "diag"), (30, "uid-only")):
             st.add(_flow(method=method, ms=ms))
         s = st.snapshot()
         self.assertEqual((s["identified"], s["identified_pct"], s["lat_p95_ms"], s["lat_max_ms"]),
                          (2, 66.7, 30, 30))
-        self.assertIsNone(ShadowStats().snapshot()["lat_avg_ms"])
+        self.assertIsNone(FirewallStats().snapshot()["lat_avg_ms"])
 
     def test_firewall_line(self):
         line = firewall_line({"mode": "shadow", "flows": 3, "identified_pct": 100.0,
@@ -275,7 +278,7 @@ class WatcherEventsTest(unittest.TestCase):
                      geo=False, reverse_dns=False, packages=False)
         w = Watcher(cfg, mode="stream", color=False)
         self.addCleanup(w.intel.close)
-        fw = ShadowFirewall()
+        fw = Firewall()
         fw._record(_flow(sport=1))
         fw._record(_flow(sport=2))
         unknown = _flow(exe="", sport=3, daddr="9.9.9.9", method="uid-only")
@@ -308,8 +311,8 @@ class ConfigTest(unittest.TestCase):
 NETNS_SCRIPT = textwrap.dedent(r'''
     import json, socket, subprocess, sys, time
     sys.path.insert(0, sys.argv[1])
-    from ssguard_pro.firewall import ShadowFirewall
-    fw = ShadowFirewall(4242)
+    from ssguard_pro.firewall import Firewall
+    fw = Firewall(4242)
     fw.start()
     child = """
     import socket, time

@@ -19,6 +19,10 @@ from .intel import Intel
 from .snapshot import run_snapshot
 from .ui import UI, firewall_line
 
+class FirewallFatal(RuntimeError):
+    """The firewall thread died in fail_closed mode: the daemon must exit with an error."""
+
+
 # states ignored when tracking connections (noise, leftovers after close)
 IGNORED_STATES = {"TIME-WAIT", "CLOSE"}
 
@@ -217,26 +221,42 @@ class Watcher:
         return events
 
     def _firewall_events(self) -> list:
-        """WOULD_ASK events for flows shadow mode saw for the first time."""
+        """Events for flows the firewall saw for the first time with a given decision.
+
+        WOULD_ASK   no rule matched and the default allowed it (phase 3 will ask)
+        BLOCKED     denied – by a rule or by default_action = deny (enforce)
+        WOULD_BLOCK the same in shadow mode: nothing was blocked
+        Flows a rule allows make no event.
+        """
         if self.firewall is None:
             return []
         events = []
+        enforcing = self.firewall.enforcing
         for flow in self.firewall.drain():
-            if not flow.first:
+            d = flow.decision
+            if not flow.first or d is None or (d.action == "allow" and d.rule is not None):
                 continue
             p = flow.process
             if p is not None:
                 label = f"{p.name or '?'}({p.pid})"
             else:
                 label = f"(uid {flow.uid})" if flow.uid is not None else "(?)"
+            if d.action == "allow":
+                kind = "WOULD_ASK"
+                reason = "no rule – allowed by default; the firewall would ask"
+            else:
+                kind = "BLOCKED" if enforcing else "WOULD_BLOCK"
+                why = f"rule {d.rule.id}: {d.rule.describe()}" if d.rule else "no rule – default_action = deny"
+                reason = why if enforcing else f"{why} (shadow mode: allowed)"
             ev = Event(
-                ts=flow.ts, kind="WOULD_ASK", level="INFO", score=0,
+                ts=flow.ts, kind=kind, level="INFO", score=0,
                 proto=flow.proto, state="NEW",
                 laddr=flow.saddr, lport=flow.sport, raddr=flow.daddr, rport=flow.dport,
                 direction="out", process=label,
-                reasons=["no rule – the firewall would ask (shadow mode, allowed)"],
+                reasons=[reason],
                 fw={"method": flow.method, "identify_ms": round(flow.identify_ms, 2),
-                    "uid": flow.uid},
+                    "uid": flow.uid, "action": d.action, "rule": d.source,
+                    "mode": self.firewall.mode},
             )
             try:
                 ev.peer_info = self.intel.peer(flow.daddr, flow.dport, flow.proto)
@@ -362,9 +382,9 @@ class Watcher:
             print(f"[!] SSGuard Pro: {e}", file=sys.stderr)
             return 1
 
-        if cfg.firewall == "shadow":
-            from .firewall import start_shadow
-            self.firewall = start_shadow(cfg.firewall_queue)
+        if cfg.firewall in ("shadow", "enforce"):
+            from .firewall import start_firewall
+            self.firewall = start_firewall(cfg)
 
         rows, conn_map, listener_map, _, _ = build_view(socks, cfg)
         self.prev_conns = conn_map
@@ -387,6 +407,7 @@ class Watcher:
                 print(f"🎓 learning mode: recording normal traffic in {self.baseline.path}")
             print("Watching connections… (Ctrl+C to quit)", flush=True)
 
+        exit_code = 0
         try:
             while True:
                 try:
@@ -400,6 +421,14 @@ class Watcher:
                     continue
 
                 rows, conn_map, listener_map, _, _ = build_view(socks, cfg)
+                if self.firewall is not None:
+                    if self.firewall.fatal:
+                        raise FirewallFatal(self.firewall.error)
+                    if self.firewall.reload_rules():
+                        fs = self.firewall.state()
+                        print(f"[i] SSGuard Pro: rules reloaded – {fs['rules']} active", file=sys.stderr)
+                        for err in self.firewall.rule_errors:
+                            print(f"[!] SSGuard Pro rules: {err}", file=sys.stderr)
                 events = self._diff(conn_map, listener_map) + self._firewall_events()
                 sort_rows(rows)   # _diff may have added points (new listener)
                 self.prev_conns = conn_map
@@ -415,7 +444,8 @@ class Watcher:
                     self.alerter.emit(ev)
                     if ev.kind == "ALERT":
                         self.session_alerts += 1
-                    if ev.kind in ("ALERT", "NEW_LISTEN", "CLOSED", "LISTEN_CLOSED", "WOULD_ASK"):
+                    if ev.kind in ("ALERT", "NEW_LISTEN", "CLOSED", "LISTEN_CLOSED",
+                                   "WOULD_ASK", "WOULD_BLOCK", "BLOCKED"):
                         self.recent.append(ev)
                 self.recent = self.recent[-20:]
                 self._write_state(rows)
@@ -429,6 +459,9 @@ class Watcher:
                 time.sleep(cfg.interval)
         except KeyboardInterrupt:
             pass
+        except FirewallFatal as e:
+            print(f"[!] SSGuard Pro: stopping – {e}", file=sys.stderr)
+            exit_code = 3
         finally:
             if self.firewall is not None:
                 self.firewall.stop()
@@ -441,4 +474,4 @@ class Watcher:
                 self.baseline.save()
                 print(f"\n🎓 baseline: {len(self.baseline.sigs)} known patterns → {self.baseline.path}")
             print(f"\nSSGuard stopped ▏ alerts this session: {self.session_alerts}")
-        return 0
+        return exit_code

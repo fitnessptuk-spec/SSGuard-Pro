@@ -44,6 +44,11 @@ def default_geo_dir() -> str:
     return "/var/lib/ssguard-pro/geo" if _is_root() else "~/.local/state/ssguard-pro/geo"
 
 
+def default_rules_dir() -> str:
+    from .rules import default_rules_dir as _d
+    return _d()
+
+
 def default_baseline_file() -> str:
     return "/var/lib/ssguard-pro/baseline.json" if _is_root() else "~/.local/state/ssguard-pro/baseline.json"
 
@@ -75,9 +80,12 @@ class Config:
     geo_dir: str = field(default_factory=default_geo_dir)
     reverse_dns: bool = True      # host names of remote addresses (PTR)
     packages: bool = True         # which package installed the program
-    # application firewall (firewall.py): off | shadow (identify and log, never block)
+    # application firewall (firewall.py): off | shadow (rules as a dry run) | enforce
     firewall: str = "off"
     firewall_queue: int = 4242
+    firewall_default: str = "allow"      # when no rule matches
+    firewall_fail_closed: bool = False   # enforce only: block when SSGuard Pro cannot answer
+    rules_dir: str = field(default_factory=lambda: default_rules_dir())
 
 
 def _split(raw: str):
@@ -196,12 +204,20 @@ def load_config(explicit=None) -> Config:
 
     fw = sec("firewall")
     mode = (fw.get("mode", cfg.firewall) or "").strip().lower()
-    if mode in ("off", "shadow"):
+    if mode in ("off", "shadow", "enforce"):
         cfg.firewall = mode
     else:
         print(f"[!] SSGuard Pro: unknown firewall mode '{mode}' – using off", file=sys.stderr)
         cfg.firewall = "off"
     cfg.firewall_queue = min(65535, max(0, num(fw, "queue", int, cfg.firewall_queue)))
+    default = (fw.get("default_action", cfg.firewall_default) or "").strip().lower()
+    if default in ("allow", "deny"):
+        cfg.firewall_default = default
+    else:
+        print("[!] SSGuard Pro: default_action must be allow or deny – using allow", file=sys.stderr)
+        cfg.firewall_default = "allow"
+    cfg.firewall_fail_closed = _truthy(fw.get("fail_closed"), cfg.firewall_fail_closed)
+    cfg.rules_dir = (fw.get("rules_dir", cfg.rules_dir) or "").strip() or default_rules_dir()
 
     a = sec("alerts")
     cfg.terminal_bell = _truthy(a.get("terminal_bell"), cfg.terminal_bell)

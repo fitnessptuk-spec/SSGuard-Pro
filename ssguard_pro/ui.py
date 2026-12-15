@@ -11,6 +11,8 @@ KIND_LABELS = {
     "LISTEN_CLOSED": "LISTEN-CLOSED",
     "ALERT": "ALERT",
     "WOULD_ASK": "WOULD-ASK",
+    "WOULD_BLOCK": "WOULD-BLOCK",
+    "BLOCKED": "BLOCKED",
 }
 LEVEL_LABELS = {"CRITICAL": "CRITICAL", "WARN": "WARNING", "INFO": "INFO"}
 LEVEL_CODES = {"CRITICAL": "1;31", "WARN": "33", "INFO": "2"}
@@ -29,11 +31,20 @@ def firewall_line(fw: dict) -> str:
     pct = fw.get("identified_pct")
     avg = fw.get("lat_avg_ms")
     p95 = fw.get("lat_p95_ms")
-    parts = [f"🛡 firewall: {fw.get('mode', '?')} (never blocks)",
+    mode = fw.get("mode", "?")
+    if mode == "shadow":
+        head = f"🛡 firewall: shadow (never blocks) · {fw.get('rules', 0)} rules"
+    else:
+        head = (f"🛡 firewall: ENFORCING · {fw.get('rules', 0)} rules · default {fw.get('default_action', '?')}"
+                + (" · fail-closed" if fw.get("fail_closed") else ""))
+    parts = [head,
              f"new flows: {fw.get('flows', 0)}",
              f"identified: {pct:g}%" if pct is not None else "identified: –",
              f"lookup avg {avg:g} ms · p95 {p95:g} ms" if avg is not None else "lookup: –",
-             f"would ask: {fw.get('would_ask', 0)}"]
+             f"would ask: {fw.get('would_ask', 0)}",
+             f"{'blocked' if mode == 'enforce' else 'would block'}: {fw.get('denied', 0)}"]
+    if fw.get("rule_errors"):
+        parts.append(f"rule errors: {len(fw['rule_errors'])}")
     if fw.get("lost"):
         parts.append(f"lost notifications: {fw['lost']}")
     return " ▏ ".join(parts)

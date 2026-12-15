@@ -147,6 +147,12 @@ install_all() {
   $SUDO mkdir -p "$LIB" "$BIN"
   install_package
 
+  # firewall rules: the system essentials (DNS, NTP, DHCP) – never overwrites edits
+  $SUDO mkdir -p "$CONF_DIR/rules.d"
+  if [ ! -f "$CONF_DIR/rules.d/00-system.json" ]; then
+    $SUDO install -m 0644 "$REPO/config/rules.d/00-system.json" "$CONF_DIR/rules.d/00-system.json"
+  fi
+
   if [ ! -f "$CONF_DIR/ssguard-pro.conf" ]; then
     $SUDO mkdir -p "$CONF_DIR"
     $SUDO install -m 0644 "$REPO/config/ssguard-pro.conf.example" "$CONF_DIR/ssguard-pro.conf"

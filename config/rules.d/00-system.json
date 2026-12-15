@@ -1,0 +1,18 @@
+{
+  "rules": [
+    {"id": "system-resolved", "action": "allow", "app": {"unit": "systemd-resolved.service"},
+     "note": "DNS – without it nothing resolves under default_action = deny"},
+    {"id": "system-timesyncd", "action": "allow", "app": {"unit": "systemd-timesyncd.service"},
+     "dest": {"port": 123, "proto": "udp"}, "note": "time sync (NTP)"},
+    {"id": "system-chronyd", "action": "allow", "app": {"unit": "chronyd.service"},
+     "dest": {"port": 123, "proto": "udp"}, "note": "time sync (NTP)"},
+    {"id": "system-networkmanager", "action": "allow", "app": {"unit": "NetworkManager.service"},
+     "note": "DHCP, connectivity check"},
+    {"id": "system-networkd", "action": "allow", "app": {"unit": "systemd-networkd.service"},
+     "note": "DHCP"},
+    {"id": "system-dhcpcd", "action": "allow", "app": {"unit": "dhcpcd.service"},
+     "note": "DHCP"},
+    {"id": "ssguard-pro-geo-update", "action": "allow", "app": {"unit": "ssguard-pro-geo-update.service"},
+     "dest": {"port": 443, "proto": "tcp"}, "note": "monthly IP location database download"}
+  ]
+}

@@ -27,8 +27,10 @@ examples:
   sudo ssguard-pro --whitelist-port 22,2049 no inbound alerts for ports 22 and 2049
   sudo ssguard-pro --learn                  learning mode: record normal traffic (e.g. for a day)
   sudo ssguard-pro --update-geo             download the offline IP location databases (DB-IP Lite)
-  sudo ssguard-pro --firewall shadow        firewall shadow mode: name the program behind every
-                                            new outbound connection, never block anything
+  sudo ssguard-pro --firewall shadow        firewall dry run: name the program behind every new
+                                            outbound connection, check the rules, block nothing
+  sudo ssguard-pro --firewall enforce       firewall: deny what the rules deny
+  ssguard-pro rules --help                  list, add, delete and test firewall rules
 """
 
 
@@ -71,9 +73,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-log", action="store_true", help="disable logging to a file")
     p.add_argument("--no-notify", action="store_true", help="disable desktop notifications")
     p.add_argument("--no-color", action="store_true", help="disable ANSI colours")
-    p.add_argument("--firewall", choices=["off", "shadow"],
-                   help="application firewall: shadow = identify and log every new outbound "
-                        "flow without blocking (needs root)")
+    p.add_argument("--firewall", choices=["off", "shadow", "enforce"],
+                   help="application firewall (needs root): shadow = check every new outbound "
+                        "flow against the rules but block nothing; enforce = deny what they deny")
+    p.add_argument("--firewall-cleanup", action="store_true", help=argparse.SUPPRESS)
     p.add_argument("--firewall-queue", type=int, metavar="N",
                    help="NFQUEUE number for the firewall (default 4242)")
     p.add_argument("--update-geo", action="store_true",
@@ -145,9 +148,19 @@ def cmd_snapshot(cfg, color: bool, as_json: bool) -> int:
 
 
 def main(argv=None) -> int:
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if argv[:1] == ["rules"]:
+        from .rulescli import main as rules_main
+        return rules_main(argv[1:])
     args = build_parser().parse_args(argv)
     cfg = load_config(args.config)
     _apply_overrides(cfg, args)
+
+    if args.firewall_cleanup:
+        # the service's ExecStopPost
+        from .firewall import cleanup_after_stop
+        print(f"[i] SSGuard Pro: {cleanup_after_stop(cfg)}")
+        return 0
 
     color = sys.stdout.isatty() and not args.no_color
     log_file = "" if args.no_log else (args.log_file or cfg.log_file)

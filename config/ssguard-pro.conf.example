@@ -79,10 +79,20 @@ hook =
 
 [firewall]
 # application firewall for new outbound connections (needs root / the service)
-#   off    – monitoring only
-#   shadow – phase 1: names the program behind every new outbound connection and
-#            logs a WOULD_ASK event the first time a program reaches a destination;
-#            it never blocks anything (fail-open: if SSGuard Pro stops, traffic flows)
+#   off     – monitoring only
+#   shadow  – a dry run: names the program behind every new outbound connection and
+#             checks the rules, but blocks nothing (WOULD_ASK / WOULD_BLOCK events)
+#   enforce – denies what the rules (or default_action) deny: the program gets
+#             "connection refused" at once (BLOCKED events)
 mode = off
+# when no rule matches: allow | deny
+# deny blocks every program you have no rule for – test it in shadow mode first
+default_action = allow
+# enforce only. off (default): if SSGuard Pro stops or cannot answer, traffic flows.
+# on: new connections are blocked until it is back (a clean stop still opens them)
+fail_closed = off
+# rule files (*.json); `ssguard-pro rules --help` adds, lists and tests them
+# default: /etc/ssguard-pro/rules.d (root) or ~/.config/ssguard-pro/rules.d
+#rules_dir =
 # NFQUEUE number; change it only if another program already uses 4242
 queue = 4242

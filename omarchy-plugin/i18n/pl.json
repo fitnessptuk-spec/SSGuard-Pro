@@ -31,6 +31,8 @@
   "kind.LISTEN_CLOSED": "Koniec",
   "kind.ALERT": "Alarm",
   "kind.WOULD_ASK": "Zapytałby",
+  "kind.WOULD_BLOCK": "Zablokowałby",
+  "kind.BLOCKED": "Zablokowane",
   "footer.updated": {
     "one": "odświeżono %1 sekundę temu",
     "few": "odświeżono %1 sekundy temu",

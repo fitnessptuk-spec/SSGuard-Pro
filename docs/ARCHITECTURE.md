@@ -76,8 +76,8 @@ daemon (and editable by hand):
 - `dest`: IP, CIDR, host name (matched through observed DNS answers), port, protocol.
 - `duration`: `once`, `until-restart` (in memory), `forever`, or an end time.
 - Precedence: the most specific rule wins; on a tie, `deny` beats `allow`.
-- No rule and no one to ask (no plugin connected): `default_action` from the config
-  (`allow` + log by default, so a headless boot is never blocked).
+- No rule: `default_action` from the config (`allow` by default, so a headless boot is
+  never blocked). Phase 3 adds `ask`, which falls back to it when no plugin is connected.
 - Prompt timeout (default 30 s): `timeout_action`, `deny` by default, never saved as a rule.
 
 **Host names.** Packets carry IPs. To show and match `registry.ollama.ai` instead of
@@ -126,7 +126,18 @@ confirmation the compositor draws) is an open question for a later phase.
      show how often this happens on a real desktop.
    - After `ENOBUFS` (the kernel dropped notifications) the next verdict is a batch
      verdict, so no packet is left waiting.
-2. **Rules engine** – rules.d, precedence, `default_action`, `fail_closed`, enforcement on.
+2. **Rules engine** – rules.d, precedence, `default_action`, `fail_closed`, enforcement on. ✅
+   `[firewall] mode = enforce`, `ssguard-pro rules list|add|delete|test`. Decisions:
+   - A deny is `NF_REPEAT` with mark `0x55a9d000`; the table rejects marked packets
+     (TCP reset, ICMP admin-prohibited), so programs fail at once instead of timing out.
+     An exact mark value, not a bit, so VPN marks never collide with it.
+   - `shadow` evaluates the rules too: a dry run before `enforce`.
+   - `dest.host` is refused until phase 4 – a host rule that silently matched nothing
+     would look like protection and be none.
+   - The service's `ExecStopPost` runs `ssguard-pro --firewall-cleanup`: it deletes the
+     table unless `fail_closed` is on and the service failed (`$SERVICE_RESULT`).
+   - In `fail_closed`, a dead firewall thread stops the daemon with exit code 3 and
+     leaves the table, so systemd restarts it while nothing slips through.
 3. **Prompts** – control socket, plugin prompt card with scopes, timeout.
 4. **Names and management** – DNS answer map, rules list in the console (edit, delete).
 5. **Hardening** – watchdog, verdict-source checks, fuzzing of the netlink parser.

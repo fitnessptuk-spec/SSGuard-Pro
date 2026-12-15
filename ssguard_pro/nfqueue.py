@@ -27,9 +27,10 @@ COPY_PACKET = 2
 F_FAIL_OPEN, F_CONNTRACK, F_GSO, F_UID_GID = 0x1, 0x2, 0x4, 0x8
 
 # packet attributes
-A_PACKET_HDR, A_VERDICT_HDR, A_PAYLOAD, A_UID, A_GID = 1, 2, 10, 16, 17
+A_PACKET_HDR, A_VERDICT_HDR, A_MARK, A_PAYLOAD, A_UID, A_GID = 1, 2, 3, 10, 16, 17
 
-NF_DROP, NF_ACCEPT = 0, 1
+# NF_REPEAT runs the packet through the hook again – with a new mark, see firewall.py
+NF_DROP, NF_ACCEPT, NF_REPEAT = 0, 1, 4
 
 SO_RCVBUFFORCE = 33
 COPY_RANGE = 160          # IPv6 + extension headers + the L4 ports fit easily
@@ -56,10 +57,13 @@ def params_attr(copy_range: int = COPY_RANGE, mode: int = COPY_PACKET) -> bytes:
     return attr(CFG_PARAMS, struct.pack(">IB", copy_range, mode))
 
 
-def verdict_message(queue: int, packet_id: int, verdict: int, seq: int = 0, batch: bool = False) -> bytes:
+def verdict_message(queue: int, packet_id: int, verdict: int, seq: int = 0, batch: bool = False,
+                    mark: int | None = None) -> bytes:
     kind = _kind(MSG_VERDICT_BATCH if batch else MSG_VERDICT)
-    return message(kind, NLM_F_REQUEST, seq,
-                   _nfgen(queue) + attr(A_VERDICT_HDR, struct.pack(">II", verdict, packet_id)))
+    body = _nfgen(queue) + attr(A_VERDICT_HDR, struct.pack(">II", verdict, packet_id))
+    if mark is not None:
+        body += attr(A_MARK, struct.pack(">I", mark))
+    return message(kind, NLM_F_REQUEST, seq, body)
 
 
 @dataclass
@@ -150,7 +154,8 @@ def parse_packet_message(payload: bytes) -> Queued | None:
 class NfQueue:
     """One bound NFQUEUE. Not thread-safe: use it from one thread."""
 
-    def __init__(self, num: int, maxlen: int = 4096, rcvbuf: int = 4 << 20, timeout: float = 0.5):
+    def __init__(self, num: int, maxlen: int = 4096, rcvbuf: int = 4 << 20, timeout: float = 0.5,
+                 fail_open: bool = True):
         self.num = num
         self._seq = 0
         self._pending = deque()
@@ -168,9 +173,10 @@ class NfQueue:
             self._request(params_attr())
             self._request(attr(CFG_QUEUE_MAXLEN, struct.pack(">I", maxlen)))
             # FAIL_OPEN: a full queue lets packets through instead of dropping them
-            flags = F_FAIL_OPEN | F_GSO | F_UID_GID
+            mask = F_FAIL_OPEN | F_GSO | F_UID_GID
+            flags = mask if fail_open else mask & ~F_FAIL_OPEN
             self._request(attr(CFG_FLAGS, struct.pack(">I", flags)),
-                          attr(CFG_MASK, struct.pack(">I", flags)))
+                          attr(CFG_MASK, struct.pack(">I", mask)))
             self.sock.settimeout(timeout)
         except BaseException:
             self.sock.close()
@@ -212,9 +218,10 @@ class NfQueue:
                     out.append(q)
         return out
 
-    def verdict(self, packet_id: int, verdict: int = NF_ACCEPT, batch: bool = False) -> None:
+    def verdict(self, packet_id: int, verdict: int = NF_ACCEPT, batch: bool = False,
+                mark: int | None = None) -> None:
         """Release one packet – or, with batch, every packet with an id up to packet_id."""
-        self.sock.send(verdict_message(self.num, packet_id, verdict, batch=batch))
+        self.sock.send(verdict_message(self.num, packet_id, verdict, batch=batch, mark=mark))
 
     def close(self) -> None:
         try:

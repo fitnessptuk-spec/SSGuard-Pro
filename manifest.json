@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "snax2.ssguard-pro",
   "name": "SSGuard Pro",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "author": "SnaX",
   "description": "Live network intrusion monitor: a shield on the bar, a threat HUD and a full-screen console, fed by the SSGuard Pro daemon",
   "kinds": [
