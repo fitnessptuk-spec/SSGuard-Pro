@@ -12,9 +12,10 @@ detects **new connections and new listening ports**, scores the risk with rules
 (Internet, suspicious ports, processes running from `/tmp`, deleted binaries) and **alerts**:
 coloured terminal, desktop notifications, a JSONL log and, optionally, your own script.
 
-![SSGuard Pro network console on Omarchy](docs/screenshots/console.png)
+![SSGuard Pro network console on Omarchy, showing a critical alert](docs/screenshots/console.png)
 
-<p align="center"><sub>The full-screen network console (<code>Super + Ctrl + G</code> on Omarchy)</sub></p>
+<p align="center"><sub>The full-screen network console (<code>Super + Ctrl + G</code> on Omarchy). The screenshots
+show a staged demo: ordinary traffic and one program from <code>/tmp</code> calling port 4444.</sub></p>
 
 <table>
   <tr>
@@ -24,6 +25,14 @@ coloured terminal, desktop notifications, a JSONL log and, optionally, your own 
   <tr>
     <td align="center"><sub>The HUD from the shield on the Omarchy bar</sub></td>
     <td align="center"><sub>The live view in any terminal (<code>ssguard-pro</code>)</sub></td>
+  </tr>
+  <tr>
+    <td width="38%"><img src="docs/screenshots/alert.png" alt="A desktop notification: SSGuard Pro, possible intruder"></td>
+    <td><img src="docs/screenshots/prompt.png" alt="The firewall asks whether ollama may connect"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>The alert as a desktop notification</sub></td>
+    <td align="center"><sub>The firewall asks before a program connects (<code>default_action = ask</code>)</sub></td>
   </tr>
 </table>
 
