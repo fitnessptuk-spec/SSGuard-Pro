@@ -27,6 +27,8 @@ examples:
   sudo ssguard-pro --whitelist-port 22,2049 no inbound alerts for ports 22 and 2049
   sudo ssguard-pro --learn                  learning mode: record normal traffic (e.g. for a day)
   sudo ssguard-pro --update-geo             download the offline IP location databases (DB-IP Lite)
+  sudo ssguard-pro --firewall shadow        firewall shadow mode: name the program behind every
+                                            new outbound connection, never block anything
 """
 
 
@@ -69,6 +71,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-log", action="store_true", help="disable logging to a file")
     p.add_argument("--no-notify", action="store_true", help="disable desktop notifications")
     p.add_argument("--no-color", action="store_true", help="disable ANSI colours")
+    p.add_argument("--firewall", choices=["off", "shadow"],
+                   help="application firewall: shadow = identify and log every new outbound "
+                        "flow without blocking (needs root)")
+    p.add_argument("--firewall-queue", type=int, metavar="N",
+                   help="NFQUEUE number for the firewall (default 4242)")
     p.add_argument("--update-geo", action="store_true",
                    help="download/refresh the offline IP location databases and exit")
     p.add_argument("--force", action="store_true",
@@ -89,6 +96,10 @@ def _apply_overrides(cfg, args) -> None:
         cfg.learn = True
     if args.no_baseline:
         cfg.use_baseline = False
+    if args.firewall:
+        cfg.firewall = args.firewall
+    if args.firewall_queue is not None:
+        cfg.firewall_queue = min(65535, max(0, args.firewall_queue))
     if args.baseline_file:
         cfg.baseline_file = args.baseline_file
     for spec in args.whitelist_port or []:

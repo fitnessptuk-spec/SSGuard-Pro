@@ -76,3 +76,13 @@ log_keep = 3
 # optional script run on every ALERT; it gets the event JSON on stdin
 # as root: the script and every directory above it must be owned by root (not writable by others)
 hook =
+
+[firewall]
+# application firewall for new outbound connections (needs root / the service)
+#   off    – monitoring only
+#   shadow – phase 1: names the program behind every new outbound connection and
+#            logs a WOULD_ASK event the first time a program reaches a destination;
+#            it never blocks anything (fail-open: if SSGuard Pro stops, traffic flows)
+mode = off
+# NFQUEUE number; change it only if another program already uses 4242
+queue = 4242

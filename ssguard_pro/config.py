@@ -75,6 +75,9 @@ class Config:
     geo_dir: str = field(default_factory=default_geo_dir)
     reverse_dns: bool = True      # host names of remote addresses (PTR)
     packages: bool = True         # which package installed the program
+    # application firewall (firewall.py): off | shadow (identify and log, never block)
+    firewall: str = "off"
+    firewall_queue: int = 4242
 
 
 def _split(raw: str):
@@ -190,6 +193,15 @@ def load_config(explicit=None) -> Config:
     cfg.geo_dir = (i.get("geo_dir", cfg.geo_dir) or "").strip() or default_geo_dir()
     cfg.reverse_dns = _truthy(i.get("reverse_dns"), cfg.reverse_dns)
     cfg.packages = _truthy(i.get("packages"), cfg.packages)
+
+    fw = sec("firewall")
+    mode = (fw.get("mode", cfg.firewall) or "").strip().lower()
+    if mode in ("off", "shadow"):
+        cfg.firewall = mode
+    else:
+        print(f"[!] SSGuard Pro: unknown firewall mode '{mode}' – using off", file=sys.stderr)
+        cfg.firewall = "off"
+    cfg.firewall_queue = min(65535, max(0, num(fw, "queue", int, cfg.firewall_queue)))
 
     a = sec("alerts")
     cfg.terminal_bell = _truthy(a.get("terminal_bell"), cfg.terminal_bell)

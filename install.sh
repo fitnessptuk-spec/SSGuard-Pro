@@ -188,9 +188,18 @@ retire_plain_ssguard() {
   fi
 }
 
+# kernel modules the firewall needs; the service's sandbox cannot load modules itself
+load_firewall_modules() {
+  printf '%s\n' "# SSGuard Pro firewall" nfnetlink_queue nft_queue nft_socket \
+    | $SUDO tee /etc/modules-load.d/ssguard-pro.conf >/dev/null
+  $SUDO modprobe -a nfnetlink_queue nft_queue nft_socket 2>/dev/null \
+    || echo "[!] could not load the firewall's kernel modules – [firewall] mode stays unavailable"
+}
+
 install_service() {
   ensure_group
   retire_plain_ssguard
+  load_firewall_modules
   $SUDO install -m 0644 "$REPO/packaging/ssguard-pro.service" /etc/systemd/system/ssguard-pro.service
   $SUDO systemctl daemon-reload
   $SUDO systemctl enable ssguard-pro.service
@@ -221,6 +230,8 @@ uninstall_all() {
     $SUDO rm -f /etc/systemd/system/ssguard-pro-geo-update.timer /etc/systemd/system/ssguard-pro-geo-update.service
   fi
   $SUDO systemctl daemon-reload 2>/dev/null || true
+  $SUDO nft delete table inet ssguard_pro 2>/dev/null || true
+  $SUDO rm -f /etc/modules-load.d/ssguard-pro.conf
   $SUDO rm -rf "$LIB"
   $SUDO rm -f "$BIN/ssguard-pro"
   echo "[✓] uninstalled (config in $CONF_DIR was kept)"

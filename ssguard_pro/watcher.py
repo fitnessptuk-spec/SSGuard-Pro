@@ -17,7 +17,7 @@ from .classify import assess, classify_direction, level_for, signature
 from .events import Event
 from .intel import Intel
 from .snapshot import run_snapshot
-from .ui import UI
+from .ui import UI, firewall_line
 
 # states ignored when tracking connections (noise, leftovers after close)
 IGNORED_STATES = {"TIME-WAIT", "CLOSE"}
@@ -152,6 +152,7 @@ class Watcher:
         self._state_broken = False
         self._state_warned = False
         self.intel = Intel(cfg)
+        self.firewall = None
         self.baseline = Baseline(cfg.baseline_file) if (cfg.use_baseline or cfg.learn) else None
         if self.baseline is not None:
             self.baseline.load()
@@ -215,6 +216,36 @@ class Watcher:
                 events.append(self._event(s, row, "LISTEN_CLOSED"))
         return events
 
+    def _firewall_events(self) -> list:
+        """WOULD_ASK events for flows shadow mode saw for the first time."""
+        if self.firewall is None:
+            return []
+        events = []
+        for flow in self.firewall.drain():
+            if not flow.first:
+                continue
+            p = flow.process
+            if p is not None:
+                label = f"{p.name or '?'}({p.pid})"
+            else:
+                label = f"(uid {flow.uid})" if flow.uid is not None else "(?)"
+            ev = Event(
+                ts=flow.ts, kind="WOULD_ASK", level="INFO", score=0,
+                proto=flow.proto, state="NEW",
+                laddr=flow.saddr, lport=flow.sport, raddr=flow.daddr, rport=flow.dport,
+                direction="out", process=label,
+                reasons=["no rule – the firewall would ask (shadow mode, allowed)"],
+                fw={"method": flow.method, "identify_ms": round(flow.identify_ms, 2),
+                    "uid": flow.uid},
+            )
+            try:
+                ev.peer_info = self.intel.peer(flow.daddr, flow.dport, flow.proto)
+                ev.proc_info = self.intel.process(p, False) if p is not None else {}
+            except Exception:
+                pass
+            events.append(ev)
+        return events
+
     def _stats(self, rows) -> dict:
         return {
             "conns": sum(1 for r in rows if r["dir"] != "listen"),
@@ -246,6 +277,7 @@ class Watcher:
             "learning": bool(self.cfg.learn),
             "baseline_size": len(self.baseline.sigs) if self.baseline else 0,
             "geo": self.intel.geo_info,
+            "firewall": self.firewall.state() if self.firewall else None,
             "error": self.ss_error,
             "stats": self._stats(rows),
             "worst_score": worst,
@@ -312,7 +344,8 @@ class Watcher:
         width = shutil.get_terminal_size((120, 30)).columns
         frame = self.ui.render_live(rows, self.recent, stats, width, self.cfg.interval,
                                     self.is_root, header_error=self.ss_error,
-                                    learning=self.cfg.learn)
+                                    learning=self.cfg.learn,
+                                    firewall=self.firewall.state() if self.firewall else None)
         sys.stdout.write("\x1b[H\x1b[2J" + frame + "\n")
         sys.stdout.flush()
 
@@ -329,6 +362,10 @@ class Watcher:
             print(f"[!] SSGuard Pro: {e}", file=sys.stderr)
             return 1
 
+        if cfg.firewall == "shadow":
+            from .firewall import start_shadow
+            self.firewall = start_shadow(cfg.firewall_queue)
+
         rows, conn_map, listener_map, _, _ = build_view(socks, cfg)
         self.prev_conns = conn_map
         self.prev_listens = listener_map
@@ -344,6 +381,8 @@ class Watcher:
                   f"▏ log: {self.alerter.log_file or 'off'}")
             if not self.is_root:
                 print("ℹ  hint: run with sudo to see other users' processes")
+            if self.firewall is not None:
+                print(firewall_line(self.firewall.state()))
             if cfg.learn:
                 print(f"🎓 learning mode: recording normal traffic in {self.baseline.path}")
             print("Watching connections… (Ctrl+C to quit)", flush=True)
@@ -361,7 +400,7 @@ class Watcher:
                     continue
 
                 rows, conn_map, listener_map, _, _ = build_view(socks, cfg)
-                events = self._diff(conn_map, listener_map)
+                events = self._diff(conn_map, listener_map) + self._firewall_events()
                 sort_rows(rows)   # _diff may have added points (new listener)
                 self.prev_conns = conn_map
                 self.prev_listens = listener_map
@@ -376,7 +415,7 @@ class Watcher:
                     self.alerter.emit(ev)
                     if ev.kind == "ALERT":
                         self.session_alerts += 1
-                    if ev.kind in ("ALERT", "NEW_LISTEN", "CLOSED", "LISTEN_CLOSED"):
+                    if ev.kind in ("ALERT", "NEW_LISTEN", "CLOSED", "LISTEN_CLOSED", "WOULD_ASK"):
                         self.recent.append(ev)
                 self.recent = self.recent[-20:]
                 self._write_state(rows)
@@ -391,6 +430,8 @@ class Watcher:
         except KeyboardInterrupt:
             pass
         finally:
+            if self.firewall is not None:
+                self.firewall.stop()
             if self.mode == "live":
                 sys.stdout.write("\x1b[?25h\x1b[?1049l")
                 sys.stdout.flush()

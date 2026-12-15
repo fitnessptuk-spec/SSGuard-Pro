@@ -117,7 +117,15 @@ confirmation the compositor draws) is an open question for a later phase.
 
 0. **Fork** – SSGuard Pro as its own project, renamed throughout. ✅
 1. **Shadow mode** – nftables table + NFQUEUE reader that always accepts, identifies the
-   process and logs "would prompt". Measures overhead and identification accuracy safely.
+   process and logs "would prompt". Measures overhead and identification accuracy safely. ✅
+   `--firewall shadow` / `[firewall] mode = shadow`. Learned while building it:
+   - `udp_diag` looks sockets up with source and destination swapped compared with
+     `tcp_diag`; we ask both ways, then fall back to `/proc/net/udp{,6}`.
+   - A one-shot UDP sender can exit before the lookup (`socket-only` / `uid-only`):
+     the decision for such flows will have to rest on the uid. The shadow statistics
+     show how often this happens on a real desktop.
+   - After `ENOBUFS` (the kernel dropped notifications) the next verdict is a batch
+     verdict, so no packet is left waiting.
 2. **Rules engine** – rules.d, precedence, `default_action`, `fail_closed`, enforcement on.
 3. **Prompts** – control socket, plugin prompt card with scopes, timeout.
 4. **Names and management** – DNS answer map, rules list in the console (edit, delete).

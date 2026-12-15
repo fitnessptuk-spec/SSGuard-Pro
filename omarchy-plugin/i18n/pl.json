@@ -30,6 +30,7 @@
   "kind.NEW_LISTEN": "Otwarty",
   "kind.LISTEN_CLOSED": "Koniec",
   "kind.ALERT": "Alarm",
+  "kind.WOULD_ASK": "Zapytałby",
   "footer.updated": {
     "one": "odświeżono %1 sekundę temu",
     "few": "odświeżono %1 sekundy temu",

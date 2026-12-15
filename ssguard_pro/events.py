@@ -6,6 +6,8 @@ Event kinds:
   NEW_LISTEN     – a new listening port
   LISTEN_CLOSED  – a listener went away
   ALERT          – an event scoring >= alert_threshold (notifications/hook)
+  WOULD_ASK      – firewall shadow mode: the first flow from a program to a
+                   destination; the firewall would have asked about it
 """
 from __future__ import annotations
 
@@ -32,6 +34,7 @@ class Event:
     breakdown: list = field(default_factory=list)   # [code, points, reason]
     peer_info: dict = field(default_factory=dict)   # intel.Intel.peer()
     proc_info: dict = field(default_factory=dict)   # intel.Intel.process()
+    fw: dict = field(default_factory=dict)          # firewall: method, identify_ms, uid
 
     def to_dict(self) -> dict:
         d = asdict(self)

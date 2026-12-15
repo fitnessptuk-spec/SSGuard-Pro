@@ -3,7 +3,8 @@
 > **SSGuard Pro** grows out of [SSGuard](https://github.com/fitnessptuk-spec/SSGuard) towards an
 > interactive application firewall: new outbound connections are held until a rule or
 > you allow or block them. Work in progress – see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
-> Today it still behaves like SSGuard (monitoring only).
+> Phase 1 is in: **shadow mode** names the program behind every new outbound connection
+> and logs what the firewall would ask – it never blocks anything yet.
 
 **`ss -tunap`, but live.** Every few seconds SSGuard Pro snapshots the TCP/UDP socket table,
 detects **new connections and new listening ports**, scores the risk with rules
@@ -260,6 +261,38 @@ Without the group the file falls back to `0600`. The group is set by `state_grou
 > Text fields (e.g. the process name) come from the programs being watched, i.e.
 > potentially from an intruder — display them as plain text, never as HTML/markup.
 
+## Firewall – shadow mode (phase 1)
+
+SSGuard Pro is growing an interactive application firewall (see
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)). Phase 1 runs it in **shadow mode**: nftables
+hands the first packet of every new outbound TCP/UDP connection to SSGuard Pro, which works
+out the program behind it and **always lets it through**. The first time a program reaches
+a destination you get a `WOULD_ASK` event – the prompt the firewall would show later.
+
+```bash
+sudo ./bin/ssguard-pro --firewall shadow                 # live view with a 🛡 firewall line
+sudo ./bin/ssguard-pro --firewall shadow --mode stream   # WOULD-ASK lines, one per new destination
+```
+
+For the service, set `mode = shadow` in the `[firewall]` section of
+`/etc/ssguard-pro/ssguard-pro.conf` and restart it. The state file then carries a
+`firewall` object: new flows, how many were tied to a program (`identified_pct`), how
+(`methods`), lookup latency (`lat_avg_ms`, `lat_p95_ms`) and how many prompts there would
+have been (`would_ask`).
+
+Shadow mode is built to stay out of the way:
+
+- it is **fail-open**: the queue rule has `bypass`, so if SSGuard Pro stops or crashes the
+  kernel lets traffic through; a clean stop deletes the `inet ssguard_pro` table, and the
+  service deletes it after a crash too;
+- only the first packet of a connection waits (≈ 0.1–2 ms while the program is looked up);
+  everything after it is handled by conntrack alone;
+- loopback traffic is not queued, and neither is SSGuard Pro's own traffic when it runs as
+  the service.
+
+Known limit: a program that sends one UDP packet and exits at once can be gone before the
+lookup – the event then names only its user (`socket-only` / `uid-only` in `methods`).
+
 ## Log and hook
 
 Every event goes to a JSONL log (default `~/.local/state/ssguard-pro/events.jsonl`,
@@ -316,12 +349,15 @@ and works with every iproute2 version.
 ssguard_pro/     modules: snapshot (parsing ss), classify (rules), watcher (loop,
                  state.json), intel (context), mmdb (offline IP database reader),
                  geoupdate (DB-IP download), baseline (learning mode), events,
-                 alerts (notify/log/hook), ui (live/stream), cli, config
+                 alerts (notify/log/hook), ui (live/stream), cli, config;
+                 firewall (nftables + shadow mode), nfqueue and netlink (the queue
+                 over netlink), sockdiag (packet → socket → process)
 bin/ssguard-pro      launcher (repository + system install)
 config/          example configuration
 packaging/       systemd units (the service, the monthly geo database update)
 tests/           unit tests (Python: python3 -m unittest discover -s tests,
-                 plugin logic: node --test tests/plugin)
+                 plugin logic: node --test tests/plugin); the firewall test runs
+                 nftables + NFQUEUE for real in a throw-away user/network namespace
 manifest.json    Omarchy plugin manifest (the repository is the plugin folder)
 omarchy-plugin/  Omarchy bar widget, HUD and console (QML) reading the daemon's state.json
 install.sh       installer: system / --user / --service / --uninstall

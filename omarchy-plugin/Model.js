@@ -17,7 +17,7 @@ var MAX_TEXT = 160
 
 var LEVEL_RANK = { "INFO": 0, "WARN": 1, "CRITICAL": 2 }
 var DIRECTIONS = ["in", "out", "listen"]
-var KINDS = ["NEW", "CLOSED", "NEW_LISTEN", "LISTEN_CLOSED", "ALERT"]
+var KINDS = ["NEW", "CLOSED", "NEW_LISTEN", "LISTEN_CLOSED", "ALERT", "WOULD_ASK"]
 
 function text(value, max) {
   if (value === null || value === undefined) return ""

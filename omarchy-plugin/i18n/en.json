@@ -28,6 +28,7 @@
   "kind.NEW_LISTEN": "Open",
   "kind.LISTEN_CLOSED": "Closed",
   "kind.ALERT": "Alert",
+  "kind.WOULD_ASK": "Would ask",
   "footer.updated": {
     "one": "updated %1 second ago",
     "other": "updated %1 seconds ago"

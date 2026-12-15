@@ -28,11 +28,16 @@ StateDirectoryMode=0700
 LogsDirectory=ssguard-pro
 LogsDirectoryMode=0750
 
+# firewall (when [firewall] mode is not off): the table goes away with the service,
+# even after a crash; without it the queue rule has `bypass` and lets traffic through
+ExecStopPost=-nft delete table inet ssguard_pro
+
 # ---- hardening ----
 # root, but only with the capabilities SSGuard Pro actually needs:
 #   CAP_SYS_PTRACE, CAP_DAC_READ_SEARCH – other users' processes (ss -p, /proc/<pid>/exe)
 #   CAP_SETUID, CAP_SETGID              – notifications sent as the logged-in user
-CapabilityBoundingSet=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH CAP_SETUID CAP_SETGID
+#   CAP_NET_ADMIN                       – the firewall: its nftables table and NFQUEUE
+CapabilityBoundingSet=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH CAP_SETUID CAP_SETGID CAP_NET_ADMIN
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectKernelTunables=yes

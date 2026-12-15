@@ -10,6 +10,7 @@ KIND_LABELS = {
     "NEW_LISTEN": "NEW-LISTEN",
     "LISTEN_CLOSED": "LISTEN-CLOSED",
     "ALERT": "ALERT",
+    "WOULD_ASK": "WOULD-ASK",
 }
 LEVEL_LABELS = {"CRITICAL": "CRITICAL", "WARN": "WARNING", "INFO": "INFO"}
 LEVEL_CODES = {"CRITICAL": "1;31", "WARN": "33", "INFO": "2"}
@@ -19,6 +20,23 @@ DIR_LABELS = {"in": "inbound", "out": "outbound", "listen": "listen"}
 def trunc(s, n) -> str:
     s = str(s)
     return s if len(s) <= n else s[: max(1, n - 1)] + "…"
+
+
+def firewall_line(fw: dict) -> str:
+    """One line about the firewall for the live view and the stream banner."""
+    if fw.get("error") and not fw.get("active"):
+        return f"🛡 firewall: stopped – {fw['error']}"
+    pct = fw.get("identified_pct")
+    avg = fw.get("lat_avg_ms")
+    p95 = fw.get("lat_p95_ms")
+    parts = [f"🛡 firewall: {fw.get('mode', '?')} (never blocks)",
+             f"new flows: {fw.get('flows', 0)}",
+             f"identified: {pct:g}%" if pct is not None else "identified: –",
+             f"lookup avg {avg:g} ms · p95 {p95:g} ms" if avg is not None else "lookup: –",
+             f"would ask: {fw.get('would_ask', 0)}"]
+    if fw.get("lost"):
+        parts.append(f"lost notifications: {fw['lost']}")
+    return " ▏ ".join(parts)
 
 
 class UI:
@@ -41,7 +59,8 @@ class UI:
         return self.c(line, LEVEL_CODES.get(ev.level, "0"))
 
     def render_live(self, rows, recent, stats, width, interval,
-                    is_root, footer=True, header_error=None, learning=False) -> str:
+                    is_root, footer=True, header_error=None, learning=False,
+                    firewall=None) -> str:
         height = shutil.get_terminal_size((120, 30)).lines
         lines = []
         stamp = time.strftime("%a, %d %b %Y %H:%M:%S")
@@ -54,6 +73,8 @@ class UI:
         lines.append("─" * width)
         if header_error:
             lines.append(self.c(f"[!] {header_error}", "33"))
+        if firewall:
+            lines.append(self.c(firewall_line(firewall), "36" if not firewall.get("error") else "33"))
         if learning:
             lines.append(self.c(
                 "🎓 learning mode – recording normal traffic (≈ = known pattern, ✓ = whitelisted)", "36"))
