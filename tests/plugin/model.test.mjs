@@ -453,3 +453,33 @@ test("phase 4: names, host target, rules list", () => {
   assert.equal(M.nextView("alerts", 1, ["all", "alerts", "rules"]), "rules")
   assert.equal(M.nextView("rules", 1, ["all", "alerts", "rules"]), "all")
 })
+
+test("reset and restore of your rules", () => {
+  assert.deepEqual(JSON.parse(M.resetRulesLine()), { type: "reset-rules" })
+  assert.deepEqual(JSON.parse(M.restoreRulesLine()), { type: "restore-rules" })
+  const r = M.parseControl(JSON.stringify({ type: "rules", total: 3, restorable: true, rules: [
+    { id: "sys", action: "allow", editable: false }, { id: "a", action: "deny", editable: true },
+    { id: "b", action: "allow", editable: true }] }))
+  assert.equal(r.restorable, true)
+  assert.equal(M.ownRules(r.rules), 2)
+  assert.equal(M.ownRules(null), 0)
+  assert.deepEqual(plain(M.parseControl('{"type":"rules-reset","count":7}')), { type: "rules-reset", count: 7 })
+  assert.equal(M.parseControl('{"type":"rules-restored","count":"x"}').count, 0)
+  assert.equal(M.parseControl('{"type":"rules","rules":[]}').restorable, false)
+})
+
+test("unknown program: only this address; broad rules flagged", () => {
+  const base = { type: "prompt", id: "p1", proto: "udp", daddr: "1.2.3.4", dport: 443, peer: {} }
+  const u = M.promptInfo({ ...base, app: { uid: 1000 }, app_known: false, targets: ["destination", "host"] })
+  assert.equal(u.appKnown, false)
+  assert.deepEqual(plain(u.targets), ["destination", "host"])
+  // an older daemon sends every target: the plugin still narrows it
+  const old = M.promptInfo({ ...base, app: { uid: 1000 }, targets: ["destination", "host", "port", "anywhere"] })
+  assert.deepEqual(plain(old.targets), ["destination", "host"])
+  const k = M.promptInfo({ ...base, app: { exe: "/usr/bin/x", uid: 1000 }, targets: ["destination", "port", "anywhere"] })
+  assert.equal(k.appKnown, true)
+  assert.deepEqual(plain(k.targets), ["destination", "port", "anywhere"])
+  const r = M.parseControl(JSON.stringify({ type: "rules", rules: [{ id: "a", action: "allow", broad: true }] }))
+  assert.equal(r.rules[0].broad, true)
+  assert.equal(M.viewRules(r.rules, "broad").length, 1)
+})

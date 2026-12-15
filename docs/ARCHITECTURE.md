@@ -97,8 +97,9 @@ widens what an address rule allows.
   `rules-changed`, `rules` (the answer to `list-rules`), `error`.
 - client → daemon: `verdict {id, action, scope, target}`, `hold {id}`,
   `set-rule {action, app, target, ip|host, port, proto}`, `list-rules`,
-  `update-rule {id, action?, note?}`, `delete-rule {id}`. Update and delete touch only
-  `50-local.json` and the answers "until restart"; other rule files stay read-only.
+  `update-rule {id, action?, note?}`, `delete-rule {id}`, `reset-rules`, `restore-rules`.
+  They touch only `50-local.json` and the answers "until restart"; other rule files stay
+  read-only.
 - The daemon logs the peer of every verdict (`SO_PEERCRED`: pid, uid).
 - state.json stays for the bar widget; prompts go only through the socket
   (Quickshell's `Socket` type).
@@ -178,4 +179,16 @@ confirmation the compositor draws) is an open question for a later phase.
    - Prompts offer "this name" first when a name is known; the inspector too.
    - The console's Rules tab lists every rule; yours can be flipped or deleted (twice).
    - `ssguard-pro rules add|test --host`; `[firewall] dns = no` turns it off.
+   0.5.1: **Delete my rules** – `reset-rules` empties `50-local.json` (and the answers
+   until restart) after writing `50-local.json.bak`; `restore-rules` / `rules restore`
+   brings it back, keeping rules added since unless they cover the same program and
+   destination. The copy is written first, so a failure loses nothing.
+   Also 0.5.1, after a real mishap (one "anywhere" answer for an unidentified program
+   became "allow every program of uid 1000 → anywhere" and silenced every prompt):
+   - a prompt whose program is unknown (only its uid) offers this address/host only; the
+     daemon refuses other targets in the verdict and in set-rule, too;
+   - rules with no program and no destination (`broad`) are flagged in the Rules tab;
+   - `notify_blocked`: a desktop note when the firewall blocks a program (not when you
+     just clicked Block), once per program and rule every 30 minutes – a silent block by
+     a forgotten rule is how a calendar plugin stopped syncing.
 5. **Hardening** – watchdog, verdict-source checks, fuzzing of the netlink parser.

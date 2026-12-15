@@ -198,6 +198,21 @@ class FilesTest(unittest.TestCase):
             delete_rule(self.dir, "one")
         self.assertEqual([p.name for p in Path(self.dir).iterdir()], ["50-local.json"])  # no temp files
 
+    def test_reset_and_restore_cli(self):
+        add_rule(self.dir, {"id": "one", "action": "deny", "app": {"exe": "/usr/bin/curl"}})
+        add_rule(self.dir, {"id": "two", "action": "allow", "app": {"exe": "/usr/bin/x"}})
+        out = io.StringIO()
+        with redirect_stdout(out), redirect_stderr(io.StringIO()):
+            self.assertEqual(rulescli.main(["--dir", self.dir, "reset"]), 1)      # no tty: needs --yes
+            self.assertEqual(len(load_rules(self.dir, root_only=False)[0]), 2)
+            self.assertEqual(rulescli.main(["--dir", self.dir, "reset", "--yes"]), 0)
+            self.assertEqual(load_rules(self.dir, root_only=False)[0], [])
+            add_rule(self.dir, {"id": "new", "action": "deny", "app": {"exe": "/usr/bin/x"}})   # same target as "two"
+            self.assertEqual(rulescli.main(["--dir", self.dir, "restore"]), 0)
+            self.assertEqual(rulescli.main(["--dir", self.dir, "restore"]), 1)    # once only
+        self.assertEqual(sorted(r.id for r in load_rules(self.dir, root_only=False)[0]), ["one", "two"])
+        self.assertIn("restored 2", out.getvalue())
+
 
 class RulesCliTest(unittest.TestCase):
     def setUp(self):

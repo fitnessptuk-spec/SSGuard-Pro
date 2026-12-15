@@ -37,6 +37,7 @@ from pathlib import Path
 ACTIONS = ("allow", "deny")
 PROTOS = ("tcp", "udp")
 LOCAL_FILE = "50-local.json"     # where `ssguard-pro rules add` writes
+BACKUP_FILE = LOCAL_FILE + ".bak"  # what `rules reset` keeps for `rules restore` (not loaded: not *.json)
 
 
 class RuleError(ValueError):
@@ -110,6 +111,11 @@ class Rule:
         if self.uid is not None and flow.uid != self.uid:
             return None
         return (self.conditions, self.app_rank, width, self.action == "deny")
+
+    @property
+    def broad(self) -> bool:
+        """Every program of a user (or every program at all), to any destination."""
+        return not self.exe and not self.unit and not self.nets and not self.hosts
 
     def describe(self) -> str:
         app = (f"exe {self.exe}" if self.exe else f"unit {self.unit}" if self.unit
@@ -445,6 +451,40 @@ def update_rule(directory: str, rule_id: str, action: str | None = None, note: s
             _write_doc(path, items)
             return parsed
     raise RuleError(f"no rule with id {rule_id} in {LOCAL_FILE}")
+
+
+def reset_local(directory: str) -> int:
+    """Empty 50-local.json, keeping its rules in 50-local.json.bak; returns how many.
+    The system files (00-system.json and any other) are left alone."""
+    d = Path(directory).expanduser()
+    items = _read_doc(d / LOCAL_FILE)
+    if not items:
+        return 0
+    _write_doc(d / BACKUP_FILE, items)          # the copy first: a failure loses nothing
+    _write_doc(d / LOCAL_FILE, [])
+    return len(items)
+
+
+def has_backup(directory: str) -> bool:
+    return bool(directory) and (Path(directory).expanduser() / BACKUP_FILE).is_file()
+
+
+def restore_local(directory: str) -> int:
+    """Bring back what reset_local kept. Rules added since stay; one for the same program
+    and destination is replaced by the restored one. Returns how many came back."""
+    d = Path(directory).expanduser()
+    if not (d / BACKUP_FILE).is_file():
+        raise RuleError("nothing to restore (no 50-local.json.bak)")
+    saved = _read_doc(d / BACKUP_FILE)
+    for it in saved:
+        parse_rule(it, BACKUP_FILE)             # a damaged copy is refused, not half-loaded
+    ids = {it.get("id") for it in saved}
+    kept = [it for it in _read_doc(d / LOCAL_FILE)
+            if isinstance(it, dict) and it.get("id") not in ids
+            and not any(_same_target(it, s) for s in saved)]
+    _write_doc(d / LOCAL_FILE, saved + kept)
+    (d / BACKUP_FILE).unlink()
+    return len(saved)
 
 
 def delete_rule(directory: str, rule_id: str, only: str | None = None) -> str:

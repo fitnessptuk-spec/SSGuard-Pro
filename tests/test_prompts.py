@@ -334,6 +334,74 @@ class ConsoleControlTest(unittest.TestCase):
         self.assertEqual(rule_for_answer(_flow(), "allow", "host", "x")["dest"]["ip"], "104.18.1.1")
 
 
+    def test_reset_and_restore(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        Path(d, "00-system.json").write_text(json.dumps({"rules": [{"id": "sys", "action": "allow",
+                                                                    "app": {"unit": "systemd-resolved.service"}}]}))
+        fw = self._fw(d)
+        with mock.patch("ssguard_pro.firewall.load_rules", lambda dd: load_rules(dd, root_only=False)), \
+                redirect_stderr(io.StringIO()):
+            for exe in ("/usr/bin/a", "/usr/bin/b"):
+                fw.on_message({}, {"type": "set-rule", "action": "deny", "app": {"exe": exe}, "target": "anywhere"})
+            fw.session_rules = [parse_rule({"id": "s1", "action": "allow", "app": {"exe": "/usr/bin/c"}}, "session")]
+            fw._service_prompts()
+            self.assertEqual(len(fw.list_rules()["rules"]), 4)
+            self.assertFalse(fw.list_rules()["restorable"])
+            fw.on_message({}, {"type": "reset-rules"})
+            fw._service_prompts()
+            listed = fw.list_rules()
+            self.assertEqual([r["id"] for r in listed["rules"]], ["sys"])      # the system rule stays
+            self.assertTrue(listed["restorable"])
+            self.assertTrue(Path(d, "50-local.json.bak").is_file())
+            # a rule added after the reset survives the restore
+            fw.on_message({}, {"type": "set-rule", "action": "allow", "app": {"exe": "/usr/bin/z"}, "target": "anywhere"})
+            fw.on_message({}, {"type": "restore-rules"})
+            fw._service_prompts()
+            listed = fw.list_rules()
+            self.assertEqual(len(listed["rules"]), 5)
+            self.assertFalse(listed["restorable"])
+            self.assertEqual(fw.status_for("tcp", "1.1.1.1", 443, exe="/usr/bin/a")["action"], "deny")
+            self.assertEqual(fw.status_for("tcp", "1.1.1.1", 443, exe="/usr/bin/c")["action"], "allow")
+            # nothing left to restore: an error, nothing changes
+            sent = []
+            fw.control = mock.Mock(broadcast=sent.append)
+            fw.on_message({}, {"type": "restore-rules"})
+            fw._service_prompts()
+            self.assertEqual(sent[-1]["type"], "error")
+            self.assertEqual(len(fw.list_rules()["rules"]), 5)
+
+
+    def test_unknown_program_gets_narrow_targets(self):
+        fw = self._fw("")
+        f = _flow(exe="")                                    # only the uid is known
+        p = Prompt(id="p1", key=(f.app_key, f.daddr, f.dport, f.proto), flow=f, packets=[1],
+                   created=time.time(), expires=time.time() + 60, info={"id": "p1"})
+        fw._pending["p1"] = p
+        info = fw._prompt_info(p, enrich=False)
+        self.assertEqual((info["targets"], info["app_known"]), (["destination", "host"], False))
+        for target in ("anywhere", "port"):
+            self.assertEqual(fw.on_message({}, {"type": "verdict", "id": "p1", "action": "allow",
+                                                "scope": "forever", "target": target})["type"], "error")
+        self.assertIsNone(fw.on_message({}, {"type": "verdict", "id": "p1", "action": "allow",
+                                             "scope": "forever", "target": "destination"}))
+        # even if one slipped through, the rule names the address
+        self.assertEqual(rule_for_answer(f, "allow", "anywhere", "x")["dest"],
+                         {"ip": "104.18.1.1", "port": 443, "proto": "tcp"})
+        with self.assertRaises(ValueError):
+            rule_from_request({"action": "allow", "app": {"user": 1000}, "target": "anywhere"})
+        known = _flow()
+        self.assertIn("anywhere", fw._prompt_info(Prompt(id="p2", key=(), flow=known, packets=[], created=0,
+                                                         expires=0, info={}), enrich=False)["targets"])
+
+    def test_broad_rules_are_flagged(self):
+        self.assertTrue(parse_rule({"id": "a", "action": "allow", "app": {"user": 1000}}).broad)
+        self.assertTrue(parse_rule({"id": "a", "action": "deny", "dest": {"port": 25}}).broad)
+        self.assertFalse(parse_rule({"id": "a", "action": "allow", "app": {"user": 1000},
+                                     "dest": {"ip": "1.2.3.4"}}).broad)
+        self.assertFalse(parse_rule({"id": "a", "action": "allow", "app": {"exe": "/usr/bin/x"}}).broad)
+
+
 class RuleForAnswerTest(unittest.TestCase):
     def test_targets_and_app(self):
         r = rule_for_answer(_flow(), "allow", "destination", "x")

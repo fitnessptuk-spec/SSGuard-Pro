@@ -232,5 +232,22 @@
   "prompt.f.name": "NAME",
   "fw.target.host": "%1",
   "detail.dnsName": "Name",
-  "fw.oldDaemon": "The daemon is older than the plugin – update it: make service (sudo ./install.sh --service)"
+  "fw.oldDaemon": "The daemon is older than the plugin – update it: make service (sudo ./install.sh --service)",
+  "rules.reset": "Delete my rules",
+  "rules.resetSure": {
+    "one": "Sure? Delete %1 rule – programs will ask again",
+    "other": "Sure? Delete %1 rules – programs will ask again"
+  },
+  "rules.resetDone": {
+    "one": "Deleted %1 rule – a copy is kept",
+    "other": "Deleted %1 rules – a copy is kept"
+  },
+  "rules.restored": {
+    "one": "Restored %1 rule",
+    "other": "Restored %1 rules"
+  },
+  "rules.undo": "Undo",
+  "prompt.unknownApp": "Unknown program: a rule would cover every program of user %1, so it can name this address only.",
+  "rules.broad": "BROAD",
+  "rules.broadHint": "Covers every program of a user (or all programs) to any address – prompts stay silent for them"
 }

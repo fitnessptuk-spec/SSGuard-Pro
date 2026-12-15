@@ -193,6 +193,16 @@ Column {
   // ───────────────────────── the answer ─────────────────────────
   SectionTitle { title: strings.t("prompt.remember") }
 
+  Label {
+    width: parent.width
+    visible: card.prompt !== null && !card.prompt.appKnown
+    text: "\u{F0026}  " + strings.t("prompt.unknownApp")          // md-alert
+          .arg(card.app && card.app.user !== "" ? card.app.user : card.app ? String(card.app.uid) : "?")
+    color: Commons.Color.urgent
+    wrapMode: Text.Wrap
+    font.pixelSize: Style.font.caption
+  }
+
   Flow {
     width: parent.width
     spacing: Style.space(6)
@@ -201,7 +211,9 @@ Column {
     enabled: card.scope !== "once"
     Behavior on opacity { NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
     Repeater {
-      model: card.hostName !== "" ? ["host", "destination", "port", "anywhere"] : ["destination", "port", "anywhere"]
+      model: !card.prompt ? []
+             : (card.hostName !== "" ? ["host", "destination", "port", "anywhere"] : ["destination", "port", "anywhere"])
+               .filter(function(t) { return card.prompt.targets.indexOf(t) >= 0 })
       delegate: Choice {
         required property string modelData
         text: !card.prompt ? ""

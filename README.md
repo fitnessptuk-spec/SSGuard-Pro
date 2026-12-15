@@ -343,6 +343,8 @@ sudo ssguard-pro rules add deny  --exe /usr/bin/curl --to 203.0.113.0/24 --for 2
 sudo ssguard-pro rules add allow --exe /usr/bin/ollama --host registry.ollama.ai --port 443
 sudo ssguard-pro rules add allow --unit systemd-timesyncd.service --port 123 --proto udp
 sudo ssguard-pro rules delete <id>
+sudo ssguard-pro rules reset                  # all your rules; a copy goes to 50-local.json.bak
+sudo ssguard-pro rules restore                # brings them back
 ssguard-pro rules test --exe /usr/bin/ollama --to 104.18.1.1 --port 443   # which rule decides?
 ```
 
@@ -360,6 +362,12 @@ A rule can also name hosts: `--host registry.ollama.ai` or `--host '*.githubuser
 receives; names it never saw (DNS over TLS/HTTPS) simply do not match, so a host rule never
 lets through more than an address rule would. Prompts offer "this name" when one is known,
 and the console's **Rules** tab lists every rule – yours can be flipped or deleted there.
+A rule that covers every program of a user to any address is marked **BROAD** – it keeps
+prompts quiet for everything that user runs; a prompt about a program the firewall could not
+identify therefore offers "this address" only. When a rule blocks a program you get a desktop
+note (`notify_blocked`, once per program and rule every 30 minutes).
+**Delete my rules** (asks twice) clears all of yours at once and keeps a copy: **Undo** brings
+them back for a minute, `sudo ssguard-pro rules restore` later. System rules are never touched.
 
 As root, rule files (and every directory above them) must be owned by root and not
 writable by others, like the config file.

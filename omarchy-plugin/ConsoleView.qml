@@ -80,11 +80,43 @@ Item {
       cv.ruleFeedback = error.indexOf("unknown message type") >= 0 ? strings.t("fw.oldDaemon") : error
       feedbackTimer.restart()
     }
+    onRulesReset: function(count) {
+      cv.confirmReset = false
+      cv.undoOpen = true
+      undoTimer.restart()
+      cv.ruleFeedbackBad = false
+      cv.ruleFeedback = strings.tn("rules.resetDone", count).arg(Commons.I18n.formatNumber(count))
+      feedbackTimer.restart()
+    }
+    onRulesRestored: function(count) {
+      cv.undoOpen = false
+      cv.ruleFeedbackBad = false
+      cv.ruleFeedback = strings.tn("rules.restored", count).arg(Commons.I18n.formatNumber(count))
+      feedbackTimer.restart()
+    }
   }
   readonly property bool firewallOn: !!(guard && guard.firewall && guard.firewall.active)
   property string ruleFeedback: ""
   property bool ruleFeedbackBad: false
   Timer { id: feedbackTimer; interval: 8000; onTriggered: cv.ruleFeedback = "" }
+
+  // "Delete my rules": asks twice; Undo stays a minute (then `ssguard-pro rules restore`)
+  property bool confirmReset: false
+  property bool undoOpen: false
+  readonly property int ownRuleCount: Model.ownRules(fwlink.rules)
+  Timer { id: undoTimer; interval: 60000; onTriggered: cv.undoOpen = false }
+  function resetRules() {
+    confirmDelete = ""
+    if (!confirmReset) {
+      confirmReset = true
+      return
+    }
+    confirmReset = false
+    if (!fwlink.send(Model.resetRulesLine())) showRuleError(strings.t("fw.notConnected"))
+  }
+  function restoreRules() {
+    if (!fwlink.send(Model.restoreRulesLine())) showRuleError(strings.t("fw.notConnected"))
+  }
 
   function requestRule(action, target) {
     let line = Model.setRuleLine(cv.inspected, action, target)
@@ -110,6 +142,7 @@ Item {
     alertIndex = 0
     ruleIndex = 0
     confirmDelete = ""
+    confirmReset = false
     selectedKey = ""
     pinnedEvent = null
     table.positionViewAtBeginning()
@@ -120,6 +153,7 @@ Item {
     if (view === "rules") {
       ruleIndex = Model.clampIndex(index, shownRules.length)
       confirmDelete = ""
+      confirmReset = false
       rulesList.positionViewAtIndex(ruleIndex, ListView.Contain)
       return
     }
@@ -829,9 +863,15 @@ Item {
         anchors.fill: parent
         anchors.margins: Style.space(4)
 
-        Label {
+        Item {
           id: rulesHead
           width: parent.width
+          height: Math.max(rulesHeadText.implicitHeight, rulesHeadButtons.height + Style.space(8))
+
+        Label {
+          id: rulesHeadText
+          width: rulesHeadButtons.x - Style.space(12)
+          anchors.verticalCenter: parent.verticalCenter
           leftPadding: Style.space(12)
           topPadding: Style.space(6)
           bottomPadding: Style.space(6)
@@ -843,6 +883,31 @@ Item {
                  : cv.ruleFeedback !== "" ? Commons.Color.accent : cv.dim
           font.pixelSize: Style.font.caption
           wrapMode: Text.Wrap
+        }
+
+        Row {
+          id: rulesHeadButtons
+          anchors.right: parent.right
+          anchors.rightMargin: Style.space(10)
+          anchors.verticalCenter: parent.verticalCenter
+          spacing: Style.space(6)
+          ActionChip {
+            visible: cv.undoOpen && fwlink.restorable
+            icon: "\u{F054C}"                                      // md-undo
+            text: strings.t("rules.undo")
+            tint: Commons.Color.accent
+            onActivated: cv.restoreRules()
+          }
+          ActionChip {
+            visible: cv.ownRuleCount > 0
+            icon: "\u{F0A7A}"                                      // md-delete_sweep
+            text: cv.confirmReset
+                  ? strings.tn("rules.resetSure", cv.ownRuleCount).arg(Commons.I18n.formatNumber(cv.ownRuleCount))
+                  : strings.t("rules.reset")
+            tint: Commons.Color.urgent
+            onActivated: cv.resetRules()
+          }
+        }
         }
 
         ListView {
@@ -885,6 +950,15 @@ Item {
               tint: rl.tint
               strong: true
             }
+            Chip {
+              visible: rl.modelData.broad
+              anchors.top: rlChip.bottom
+              anchors.topMargin: Style.space(4)
+              x: rlChip.x
+              width: rlChip.width
+              text: strings.t("rules.broad")
+              tint: Commons.Color.urgent
+            }
             Column {
               id: rlCol
               x: rlChip.x + rlChip.width + Style.space(12)
@@ -896,6 +970,14 @@ Item {
                 text: rl.modelData.describe
                 font.bold: true
                 wrapMode: Text.WrapAnywhere
+              }
+              Label {
+                width: parent.width
+                visible: rl.modelData.broad
+                text: "\u{F0026}  " + strings.t("rules.broadHint")       // md-alert
+                color: Commons.Color.urgent
+                font.pixelSize: Style.font.caption
+                wrapMode: Text.Wrap
               }
               Label {
                 width: parent.width

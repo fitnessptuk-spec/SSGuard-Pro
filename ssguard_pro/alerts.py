@@ -75,6 +75,7 @@ class Alerter:
         self._log_broken = False
         self._last_by_key = {}
         self._last_global = 0.0
+        self._blocked_seen = {}               # program → when its last "blocked" note went out
         self._hook_checked = False
         self._hook_ok = False
 
@@ -158,8 +159,10 @@ class Alerter:
         # interpret markup, so escape everything
         body = html.escape(body, quote=False)
         urgency = "critical" if ev.level == "CRITICAL" else "normal"
-        cmd = ["notify-send", "-a", "SSGuard Pro", "-u", urgency, "-i", "dialog-warning",
-               "--", title, body]
+        self._send_note(title, body, urgency, "dialog-warning")
+
+    def _send_note(self, title: str, body: str, urgency: str, icon: str) -> None:
+        cmd = ["notify-send", "-a", "SSGuard Pro", "-u", urgency, "-i", icon, "--", title, body]
         for uid, gid, bus in desktop_sessions():
             kwargs = {}
             if uid is not None:
@@ -173,6 +176,36 @@ class Alerter:
                                  stdin=subprocess.DEVNULL, start_new_session=True, **kwargs)
             except (FileNotFoundError, PermissionError, OSError):
                 pass
+
+    BLOCKED_COOLDOWN = 1800.0              # per program and rule: a blocked app retries often
+
+    def _should_notify_blocked(self, ev, now: float | None = None) -> bool:
+        if not self.cfg.notify or not getattr(self.cfg, "notify_blocked", True):
+            return False
+        fw = ev.fw or {}
+        if fw.get("how") == "user":           # you just clicked Block: you know
+            return False
+        prog = ((ev.proc_info or {}).get("exe") or ev.process.split("(")[0] or "?", fw.get("rule", ""))
+        now = time.monotonic() if now is None else now
+        if now - self._blocked_seen.get(prog, -1e9) < self.BLOCKED_COOLDOWN:
+            return False
+        if len(self._blocked_seen) > 2000:
+            self._blocked_seen.clear()
+        self._blocked_seen[prog] = now
+        return True
+
+    def _notify_blocked(self, ev) -> None:
+        if not self._should_notify_blocked(ev):
+            return
+        title = "🛡 SSGuard Pro: connection blocked"
+        body = f"{ev.process} → {ev.raddr}:{ev.rport}"
+        where = context_line(ev.peer_info)
+        if where:
+            body += f"\n📍 {where}"
+        if ev.reasons:
+            body += "\n" + ev.reasons[0]
+        body += "\nRules: console → Rules"
+        self._send_note(title, html.escape(body, quote=False), "normal", "security-high")
 
     # ---------- external hook ----------
     def _hook_allowed(self) -> bool:
@@ -207,6 +240,8 @@ class Alerter:
 
     def emit(self, ev) -> None:
         self._log(ev)
+        if ev.kind == "BLOCKED":
+            self._notify_blocked(ev)
         if ev.kind == "ALERT":
             self._notify(ev)
             self._hook(ev)

@@ -276,6 +276,12 @@ function promptInfo(raw) {
   var a = obj(p.app)
   var app = procInfo(a)
   app.uid = Math.round(num(a.uid, -1, 4294967295, -1))
+  // a program we cannot name is every program of its user: such a rule names an address only
+  var appKnown = typeof p.app_known === "boolean" ? p.app_known : (app.exe !== "" || app.unit !== "")
+  var targets = Array.isArray(p.targets)
+      ? PROMPT_TARGETS.filter(function(t) { return p.targets.indexOf(t) >= 0 }) : PROMPT_TARGETS.slice()
+  if (!appKnown) targets = targets.filter(function(t) { return t === "destination" || t === "host" })
+  if (targets.length === 0) targets = ["destination"]
   return {
     id: id,
     ts: num(p.ts, 0, 1e11, 0),
@@ -288,7 +294,9 @@ function promptInfo(raw) {
     app: app,
     peer: peerInfo(p.peer),
     // what DNS answered for the address (daemon 0.5+): the name the program asked for first
-    names: nameList(p.names, 5)
+    names: nameList(p.names, 5),
+    targets: targets,
+    appKnown: appKnown
   }
 }
 
@@ -323,8 +331,11 @@ function parseControl(line) {
   if (m.type === "rules") {
     var rules = Array.isArray(m.rules) ? m.rules.slice(0, MAX_RULES).map(ruleInfo).filter(function(r) { return r !== null }) : []
     return { type: "rules", rules: rules, total: Math.round(num(m.total, 0, 1e7, rules.length)),
-             errors: Array.isArray(m.errors) ? m.errors.slice(0, 10).map(function(e) { return text(e, 200) }) : [] }
+             errors: Array.isArray(m.errors) ? m.errors.slice(0, 10).map(function(e) { return text(e, 200) }) : [],
+             restorable: m.restorable === true }
   }
+  if (m.type === "rules-reset" || m.type === "rules-restored")
+    return { type: m.type, count: Math.round(num(m.count, 0, 1e7, 0)) }
   if (m.type === "rules-changed") return { type: "rules-changed" }
   if (m.type === "rule-set") {
     return { type: "rule-set", action: m.action === "deny" ? "deny" : "allow",
@@ -348,11 +359,25 @@ function ruleInfo(raw) {
     note: text(r.note, 200),
     source: text(r.source, 80),
     editable: r.editable === true,
+    broad: r.broad === true,
     until: num(r.until, 0, 1e11, 0),
     expired: r.expired === true,
     created: text(r.created, 40),
     by: text(r.by, 40)
   }
+}
+
+function resetRulesLine() {
+  return JSON.stringify({ type: "reset-rules" }) + "\n"
+}
+
+function restoreRulesLine() {
+  return JSON.stringify({ type: "restore-rules" }) + "\n"
+}
+
+// How many rules a reset would take: yours, not the system's.
+function ownRules(rules) {
+  return (rules || []).filter(function(r) { return r.editable }).length
 }
 
 function listRulesLine() {
@@ -374,7 +399,7 @@ function viewRules(rules, query) {
   var words = String(query || "").toLowerCase().split(/\s+/).filter(function(w) { return w !== "" })
   return (rules || []).filter(function(r) {
     var hay = [r.id, r.action, r.action === "deny" ? "block blocked" : "allow allowed", r.describe, r.note,
-               r.source, r.by].join("\n").toLowerCase()
+               r.source, r.by, r.broad ? "broad" : ""].join("\n").toLowerCase()
     return words.every(function(w) { return hay.indexOf(w) >= 0 })
   })
 }

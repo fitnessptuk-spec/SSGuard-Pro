@@ -42,8 +42,8 @@ from . import __version__
 from .intel import _unit
 from .nfqueue import NF_ACCEPT, NF_DROP, NF_REPEAT, NfQueue
 from .dns import DnsListener, DnsMap, clean_name
-from .rules import (LOCAL_FILE, Decision, RuleError, add_rule, decide, delete_rule, dir_signature, load_rules,
-                    new_id, parse_rule, replace_rule, update_rule)
+from .rules import (LOCAL_FILE, Decision, RuleError, add_rule, decide, delete_rule, dir_signature, has_backup,
+                    load_rules, new_id, parse_rule, replace_rule, reset_local, restore_local, update_rule)
 from .snapshot import Process, enrich_process
 from .sockdiag import SockDiag, SocketOwners, proc_net_lookup
 
@@ -289,6 +289,16 @@ MAX_HOLD = 600.0
 _UNIT_RE = re.compile(r"^[A-Za-z0-9@._:\\-]{1,256}$")
 
 
+# A program we could not name (only its user) is every program of that user: an answer
+# for it may name this address (or host), never a port or anywhere – one click on
+# "anywhere" would silence every prompt of every program that user runs.
+NARROW_TARGETS = ("destination", "host")
+
+
+def targets_for(flow) -> tuple:
+    return TARGETS if (flow.exe or flow.unit) else NARROW_TARGETS
+
+
 def rule_for_answer(flow: Flow, action: str, target: str, rule_id: str) -> dict:
     """The rule an answer creates: this program → this destination / port / anywhere."""
     if flow.exe:
@@ -300,6 +310,8 @@ def rule_for_answer(flow: Flow, action: str, target: str, rule_id: str) -> dict:
     else:
         app = "any"
     rule = {"id": rule_id, "action": action, "app": app}
+    if target not in targets_for(flow):
+        target = "destination"
     if target == "host" and flow.names:
         rule["dest"] = {"host": flow.names[0], "port": flow.dport, "proto": flow.proto}
     elif target in ("destination", "host"):      # no name known: this address
@@ -334,6 +346,8 @@ def rule_from_request(msg: dict) -> dict:
     else:
         raise ValueError("app needs exactly one of exe, unit, user")
     rule = {"id": new_id(), "action": action, "app": {key: val}}
+    if key == "user" and target not in NARROW_TARGETS:
+        raise ValueError("a rule for a whole user must name an address or host")
     if target != "anywhere":
         port, proto = msg.get("port"), msg.get("proto")
         if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
@@ -401,6 +415,7 @@ class Firewall:
         self._by_key = {}                     # key → Prompt
         self._answers = queue_mod.SimpleQueue()
         self._seq = 0
+        self._session_backup = []             # answers "until restart" that reset-rules took away
         self.dns_wanted = dns
         self.dns_map = DnsMap()
         self._dns = None                      # DnsListener while names are learned
@@ -663,7 +678,8 @@ class Firewall:
         return {"id": p.id, "ts": round(p.created, 3), "expires": round(p.expires, 3),
                 "timeout": self.ask_timeout, "proto": f.proto, "daddr": f.daddr, "dport": f.dport,
                 "app": app, "peer": peer, "names": list(f.names[:5]),
-                "scopes": list(SCOPES), "targets": list(TARGETS)}
+                "scopes": list(SCOPES), "targets": list(targets_for(f)),
+                "app_known": bool(f.exe or f.unit)}
 
     def pending_prompts(self) -> list:
         with self._plock:
@@ -679,9 +695,12 @@ class Firewall:
                     "error": "verdict needs id, action allow|deny, scope once|session|forever, "
                              "target destination|port|anywhere"}
         with self._plock:
-            known = pid in self._pending
-        if not known:
+            p = self._pending.get(pid)
+        if p is None:
             return {"type": "error", "id": pid, "error": "no such prompt (answered or timed out)"}
+        if target not in targets_for(p.flow):
+            return {"type": "error", "id": pid,
+                    "error": "the program is not known – a rule can name this address only"}
         self._answers.put(("verdict", pid, action, scope, target, peer))
         return None
 
@@ -727,6 +746,8 @@ class Firewall:
                 self._apply_answer(*task[1:])
             elif task[0] == "set-rule":
                 self._apply_set_rule(*task[1:])
+            elif task[0] in ("reset-rules", "restore-rules"):
+                self._apply_reset(task[0], task[1])
             elif task[0] == "delete-rule":
                 self._apply_change("delete-rule", task[1], task[2])
             elif task[0] == "update-rule":
@@ -792,13 +813,15 @@ class Firewall:
                 break
             raw = r.raw if isinstance(r.raw, dict) else {}
             out.append({"id": r.id, "action": r.action, "describe": r.describe(), "note": r.note,
+                        "broad": r.broad,
                         "source": r.source if kind == "file" else "session",
                         "editable": kind == "session" or r.source == LOCAL_FILE,
                         "until": r.until, "expired": r.expired(now),
                         "created": raw.get("created", "") if isinstance(raw.get("created"), str) else "",
                         "by": raw.get("by", "") if isinstance(raw.get("by"), str) else ""})
         return {"type": "rules", "rules": out, "total": len(self.rules) + len(self.session_rules),
-                "errors": self.rule_errors[:10]}
+                "errors": self.rule_errors[:10],
+                "restorable": bool(self._session_backup) or has_backup(self.rules_dir)}
 
     def change_rule(self, peer: dict, msg: dict):
         rid = msg.get("id")
@@ -816,6 +839,38 @@ class Firewall:
         else:
             self._answers.put(("delete-rule", rid, peer))
         return None
+
+    def _apply_reset(self, kind: str, peer: dict) -> None:
+        """reset-rules: your rules go (a copy is kept); restore-rules: they come back.
+        The system rule files are never touched."""
+        who = f"by uid {peer.get('uid')} pid {peer.get('pid')}"
+        try:
+            if kind == "reset-rules":
+                count = reset_local(self.rules_dir) if self.rules_dir else 0
+                if self.session_rules:
+                    self._session_backup = list(self.session_rules)
+                    count += len(self.session_rules)
+                    self.session_rules = []
+            else:
+                count = restore_local(self.rules_dir) if has_backup(self.rules_dir) else 0
+                if self._session_backup:
+                    ids = {r.id for r in self.session_rules}
+                    self.session_rules += [r for r in self._session_backup if r.id not in ids]
+                    count += len(self._session_backup)
+                    self._session_backup = []
+                if not count:
+                    raise RuleError("nothing to restore")
+            self.reload_rules(force=True)
+        except (OSError, RuleError) as e:
+            if self.control is not None:
+                self.control.broadcast({"type": "error", "error": f"{kind}: {e}"})
+            return
+        print(f"[i] SSGuard Pro: {kind}: {count} rule(s) – {who}", file=sys.stderr)
+        if self.control is not None:
+            self.control.broadcast({"type": "rules-reset" if kind == "reset-rules" else "rules-restored",
+                                    "count": count})
+            self.control.broadcast({"type": "rules-changed", "id": "", "change": kind.split("-")[0]})
+        self._settle_pending()
 
     def _apply_change(self, kind: str, rid: str, peer: dict, action=None, note=None) -> None:
         who = f"by uid {peer.get('uid')} pid {peer.get('pid')}"
@@ -911,6 +966,9 @@ class Firewall:
             return self.list_rules()
         if kind in ("delete-rule", "update-rule"):
             return self.change_rule(peer, msg)
+        if kind in ("reset-rules", "restore-rules"):
+            self._answers.put((kind, peer))
+            return None
         return {"type": "error", "error": f"unknown message type {str(msg.get('type'))[:40]!r}"}
 
     def _record(self, flow: Flow) -> None:

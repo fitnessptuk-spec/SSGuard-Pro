@@ -250,5 +250,28 @@
   "prompt.f.name": "NAZWA",
   "fw.target.host": "%1",
   "detail.dnsName": "Nazwa",
-  "fw.oldDaemon": "Daemon jest starszy niż plugin – zaktualizuj go: make service (sudo ./install.sh --service)"
+  "fw.oldDaemon": "Daemon jest starszy niż plugin – zaktualizuj go: make service (sudo ./install.sh --service)",
+  "rules.reset": "Usuń moje reguły",
+  "rules.resetSure": {
+    "one": "Na pewno? Usunąć %1 regułę – programy znów zapytają",
+    "few": "Na pewno? Usunąć %1 reguły – programy znów zapytają",
+    "many": "Na pewno? Usunąć %1 reguł – programy znów zapytają",
+    "other": "Na pewno? Usunąć %1 reguły – programy znów zapytają"
+  },
+  "rules.resetDone": {
+    "one": "Usunięto %1 regułę – kopia zachowana",
+    "few": "Usunięto %1 reguły – kopia zachowana",
+    "many": "Usunięto %1 reguł – kopia zachowana",
+    "other": "Usunięto %1 reguły – kopia zachowana"
+  },
+  "rules.restored": {
+    "one": "Przywrócono %1 regułę",
+    "few": "Przywrócono %1 reguły",
+    "many": "Przywrócono %1 reguł",
+    "other": "Przywrócono %1 reguły"
+  },
+  "rules.undo": "Cofnij",
+  "prompt.unknownApp": "Nieznany program: reguła objęłaby wszystkie programy użytkownika %1, więc może dotyczyć tylko tego adresu.",
+  "rules.broad": "SZEROKA",
+  "rules.broadHint": "Obejmuje wszystkie programy użytkownika (lub wszystkie programy) do każdego adresu – pytania o nie milkną"
 }

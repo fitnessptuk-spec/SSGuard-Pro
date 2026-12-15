@@ -283,7 +283,7 @@ class Watcher:
                 reasons=[reason],
                 fw={"method": flow.method, "identify_ms": round(flow.identify_ms, 2),
                     "uid": flow.uid, "action": d.action, "rule": d.source,
-                    "mode": self.firewall.mode},
+                    "how": d.how or "", "mode": self.firewall.mode},
             )
             try:
                 ev.peer_info = self.intel.peer(flow.daddr, flow.dport, flow.proto)

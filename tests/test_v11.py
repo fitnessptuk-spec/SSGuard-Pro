@@ -345,3 +345,37 @@ class StateFileTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BlockedNoteTest(unittest.TestCase):
+    def _blocked(self, how="", rule="test", exe="/usr/bin/curl"):
+        ev = Event(ts=time.time(), kind="BLOCKED", level="INFO", score=0, proto="tcp", state="NEW",
+                   laddr="10.0.0.5", lport=40000, raddr="188.40.99.226", rport=443, direction="out",
+                   process="curl(123)", reasons=["rule test: deny exe /usr/bin/curl → anywhere"])
+        ev.fw = {"how": how, "rule": rule}
+        ev.proc_info = {"exe": exe}
+        return ev
+
+    def test_once_per_program_and_rule(self):
+        al = Alerter(Config(log_file=""))
+        sent = []
+        al._send_note = lambda *a: sent.append(a)
+        al.emit(self._blocked())
+        al.emit(self._blocked())                                 # the same program, rule: quiet
+        al.emit(self._blocked(exe="/usr/bin/wget"))
+        al.emit(self._blocked(how="user"))                       # you clicked Block: no note
+        self.assertEqual(len(sent), 2)
+        self.assertIn("connection blocked", sent[0][0])
+        self.assertIn("188.40.99.226:443", sent[0][1])
+        self.assertTrue(al._should_notify_blocked(self._blocked(), now=time.monotonic() + al.BLOCKED_COOLDOWN + 1))
+        off = Alerter(Config(log_file="", notify_blocked=False))
+        self.assertFalse(off._should_notify_blocked(self._blocked()))
+
+    def test_markup_is_escaped(self):
+        al = Alerter(Config(log_file=""))
+        sent = []
+        al._send_note = lambda *a: sent.append(a)
+        ev = self._blocked()
+        ev.process = "<b>x</b>(1)"
+        al.emit(ev)
+        self.assertNotIn("<b>", sent[0][1])

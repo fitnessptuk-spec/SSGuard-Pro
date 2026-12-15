@@ -9,11 +9,12 @@ import shutil
 import sys
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 from types import SimpleNamespace
 
 from .config import load_config
-from .rules import (LOCAL_FILE, RuleError, add_rule, decide, delete_rule, load_rules, new_id,
-                    parse_rule)
+from .rules import (BACKUP_FILE, LOCAL_FILE, RuleError, _read_doc, add_rule, decide, delete_rule, load_rules,
+                    new_id, parse_rule, reset_local, restore_local)
 
 EXAMPLES = """\
 examples:
@@ -24,6 +25,8 @@ examples:
   sudo ssguard-pro rules add allow --exe /usr/bin/ollama --host registry.ollama.ai --port 443
   sudo ssguard-pro rules add allow --unit systemd-timesyncd.service --port 123 --proto udp
   sudo ssguard-pro rules delete r-20261215-120000-ab12
+  sudo ssguard-pro rules reset          # delete all your rules (a copy is kept)
+  sudo ssguard-pro rules restore        # bring them back
   ssguard-pro rules test --exe /usr/bin/ollama --to 104.18.1.1 --port 443
 
 The running service picks changes up within one polling interval.
@@ -70,6 +73,10 @@ def _parser() -> argparse.ArgumentParser:
 
     rm = sub.add_parser("delete", help="delete a rule by id")
     rm.add_argument("id")
+
+    rs = sub.add_parser("reset", help=f"delete all your rules ({LOCAL_FILE}); a copy is kept for restore")
+    rs.add_argument("--yes", action="store_true", help="do not ask")
+    sub.add_parser("restore", help=f"bring back the rules the last reset took ({BACKUP_FILE})")
 
     t = sub.add_parser("test", help="which rule would decide a connection")
     app_args(t, required=False)
@@ -193,6 +200,26 @@ def cmd_test(directory, args) -> int:
     return 0
 
 
+def cmd_reset(directory, yes: bool) -> int:
+    n = len(_read_doc(Path(directory).expanduser() / LOCAL_FILE))
+    if not n:
+        print(f"[i] {LOCAL_FILE} has no rules – nothing to reset")
+        return 0
+    if not yes:
+        if not sys.stdin.isatty():
+            print("[✗] reset asks for confirmation – add --yes", file=sys.stderr)
+            return 1
+        reply = input(f"Delete your {n} rule(s)? Programs will be asked again. "
+                      f"System rules stay. [y/N] ").strip().lower()
+        if reply not in ("y", "yes"):
+            print("[i] nothing changed")
+            return 1
+    reset_local(directory)
+    print(f"[✓] deleted {n} rule(s); a copy is in {BACKUP_FILE} – `ssguard-pro rules restore` brings them back")
+    print("[i] answers \"until restart\" live in the daemon: reset them from the console's Rules tab")
+    return 0
+
+
 def main(argv) -> int:
     args = _parser().parse_args(argv)
     directory = args.dir or load_config(args.config).rules_dir
@@ -207,6 +234,12 @@ def main(argv) -> int:
             return 0
         if args.cmd == "test":
             return cmd_test(directory, args)
+        if args.cmd == "reset":
+            return cmd_reset(directory, args.yes)
+        if args.cmd == "restore":
+            n = restore_local(directory)
+            print(f"[✓] restored {n} rule(s) to {LOCAL_FILE}")
+            return 0
     except RuleError as e:
         print(f"[✗] {e}", file=sys.stderr)
         return 1

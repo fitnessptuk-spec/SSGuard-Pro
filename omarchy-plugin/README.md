@@ -73,6 +73,9 @@ pick one to see it whole in the inspector.
 **Rules** (with the firewall on): every rule in force, filtered by the same text box.
 Yours – `50-local.json` and answers "until restart" – can be flipped to Allow/Block or
 deleted (`Delete` or the button, twice to confirm); system rule files stay read-only.
+Rules that cover every program of a user to any address are marked **BROAD**.
+**Delete my rules** clears all of yours (twice to confirm) and keeps a copy – **Undo**
+stays for a minute, `sudo ssguard-pro rules restore` brings them back later.
 When DNS gave the address a name, prompts and the inspector offer "this name" first, so
 the rule follows the host across its addresses.
 

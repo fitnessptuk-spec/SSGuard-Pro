@@ -67,6 +67,9 @@ notify = on
 notify_threshold = 4
 # minimum gap between notifications about the same source (seconds)
 notify_cooldown = 120
+# a note when the firewall blocks a program – by a rule, a timeout or default_action –
+# at most once per program and rule every 30 minutes (blocks you just clicked are not repeated)
+notify_blocked = on
 # JSONL log of all events (empty = disabled)
 # default: /var/log/ssguard-pro/events.jsonl (root) or ~/.local/state/ssguard-pro/events.jsonl
 #log_file =

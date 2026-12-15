@@ -30,6 +30,9 @@ Item {
   property var rules: []
   property int rulesTotal: 0
   property var ruleErrors: []
+  property bool restorable: false          // a reset's copy is there to bring back
+  signal rulesReset(int count)
+  signal rulesRestored(int count)
   property bool rulesWanted: false
   function requestRules() { return send(Model.listRulesLine()) }
   onRulesWantedChanged: if (rulesWanted) requestRules()
@@ -83,6 +86,11 @@ Item {
       rules = m.rules
       rulesTotal = m.total
       ruleErrors = m.errors
+      restorable = m.restorable
+    } else if (m.type === "rules-reset") {
+      link.rulesReset(m.count)
+    } else if (m.type === "rules-restored") {
+      link.rulesRestored(m.count)
     } else if (m.type === "rules-changed") {
       requestRules()
     } else if (m.type === "rule-set") {

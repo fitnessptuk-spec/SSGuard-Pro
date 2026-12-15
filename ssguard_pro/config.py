@@ -70,6 +70,7 @@ class Config:
     notify: bool = True
     notify_threshold: int = 4
     notify_cooldown: int = 120
+    notify_blocked: bool = True          # a desktop note when the firewall blocks a program (30 min each)
     log_file: str = field(default_factory=default_log_file)
     log_max_mb: float = 10.0
     log_keep: int = 3
@@ -244,6 +245,7 @@ def load_config(explicit=None) -> Config:
     cfg.notify = _truthy(a.get("notify"), cfg.notify)
     cfg.notify_threshold = num(a, "notify_threshold", int, cfg.notify_threshold)
     cfg.notify_cooldown = num(a, "notify_cooldown", int, cfg.notify_cooldown)
+    cfg.notify_blocked = _truthy(a.get("notify_blocked"), cfg.notify_blocked)
     cfg.log_file = (a.get("log_file", cfg.log_file) or "").strip()
     cfg.log_max_mb = max(0.0, num(a, "log_max_mb", float, cfg.log_max_mb))
     cfg.log_keep = max(0, num(a, "log_keep", int, cfg.log_keep))
