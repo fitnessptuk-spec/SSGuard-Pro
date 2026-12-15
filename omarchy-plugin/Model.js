@@ -416,19 +416,39 @@ function inView(r, view) {
 }
 
 // Case-insensitive substring match over everything a row shows.
-function matches(r, query) {
-  var q = String(query || "").trim().toLowerCase()
-  if (q === "") return true
+// The words a row is found by: what the table and the inspector show for it.
+// `labels` holds the shown names of codes, in the reader's language
+// ({ dir: { out: "outbound" }, scope: { any: "all addresses" } }); the English
+// ones always count too.
+var DIR_WORDS = { out: "outbound", in: "inbound", listen: "listening" }
+var SCOPE_WORDS = { internet: "internet", lan: "local network", loopback: "this machine", "link-local": "link-local",
+                    multicast: "multicast", any: "all addresses", other: "other" }
+
+function haystack(r, labels) {
   var p = r.peerInfo || {}
   var pi = r.procInfo || {}
-  var hay = [r.proc, r.proto, r.dir, endpoint(r.laddr, r.lport), endpoint(r.raddr, r.rport), r.reasons, r.level,
-             p.host, p.cc, p.country, p.city, p.org, p.asn ? "AS" + p.asn : "", p.service, pi.exe, pi.user, pi.package, pi.unit]
-  return hay.join(" ").toLowerCase().indexOf(q) >= 0
+  var l = labels || {}
+  var dirs = l.dir || {}
+  var scopes = l.scope || {}
+  return [r.proc, r.proto, r.dir, DIR_WORDS[r.dir] || "", dirs[r.dir] || "",
+          endpoint(r.laddr, r.lport), endpoint(r.raddr, r.rport), r.reasons, r.level, r.sig,
+          p.host, p.cc, p.country, p.region, p.city, p.org, p.asn ? "AS" + p.asn : "", p.service,
+          p.scope, SCOPE_WORDS[p.scope] || "", scopes[p.scope] || "",
+          pi.name, pi.exe, pi.user, pi.package, pi.unit, pi.cmdline].join("\n").toLowerCase()
 }
 
-function viewRows(state, view, query) {
+// Every word of the query must be somewhere in the row: "chrome google" finds
+// Chrome's connections to Google.
+function matches(r, query, labels) {
+  var words = String(query || "").toLowerCase().split(/\s+/).filter(function(w) { return w !== "" })
+  if (words.length === 0) return true
+  var hay = haystack(r, labels)
+  return words.every(function(w) { return hay.indexOf(w) >= 0 })
+}
+
+function viewRows(state, view, query, labels) {
   if (!state) return []
-  return state.rows.filter(function(r) { return inView(r, view) && matches(r, query) })
+  return state.rows.filter(function(r) { return inView(r, view) && matches(r, query, labels) })
 }
 
 // How many rows each view holds (before the text filter), for the tab labels.

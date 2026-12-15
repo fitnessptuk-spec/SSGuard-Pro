@@ -79,6 +79,7 @@ Item {
       spacing: Style.space(4)
       Chip {
         anchors.horizontalCenter: parent.horizontalCenter
+        maxWidth: scoreCol.width
         text: insp.isEvent ? strings.t("kind." + insp.item.kind).toUpperCase() : ""
         tint: insp.item && insp.item.kind === "ALERT" ? insp.tone : insp.dim
       }
@@ -91,13 +92,17 @@ Item {
       }
       Label {
         anchors.horizontalCenter: parent.horizontalCenter
+        width: Math.min(implicitWidth, scoreCol.width)
+        horizontalAlignment: Text.AlignHCenter
+        wrapMode: Text.Wrap
+        maximumLineCount: 2
         visible: insp.isEvent && !insp.stillOpen
         text: strings.t("detail.gone")
         color: insp.dim
         font.pixelSize: Style.font.caption
       }
-      Chip { anchors.horizontalCenter: parent.horizontalCenter; text: insp.item && insp.item.whitelisted ? strings.t("detail.trusted") : "" }
-      Chip { anchors.horizontalCenter: parent.horizontalCenter; text: insp.item && insp.item.known ? strings.t("detail.known") : "" }
+      Chip { anchors.horizontalCenter: parent.horizontalCenter; maxWidth: scoreCol.width; text: insp.item && insp.item.whitelisted ? strings.t("detail.trusted") : "" }
+      Chip { anchors.horizontalCenter: parent.horizontalCenter; maxWidth: scoreCol.width; text: insp.item && insp.item.known ? strings.t("detail.known") : "" }
     }
   }
 
@@ -107,7 +112,10 @@ Item {
   Column {
     id: procCol
     x: scoreCol.width + insp.colGap
-    width: (insp.width - x - insp.colGap * 2) * 0.27
+    width: (insp.width - x - insp.colGap * 2) * 0.29
+    // a column never draws outside its own strip of the card
+    height: insp.height
+    clip: true
     spacing: Style.space(4)
 
     Label {
@@ -134,7 +142,7 @@ Item {
     Item { width: 1; height: Style.space(2) }
     Field { label: strings.t("detail.user"); value: insp.pr ? insp.pr.user : "" }
     Field { label: strings.t("detail.started"); value: insp.pr ? insp.agoText(insp.pr.started) : "" }
-    Field { label: strings.t("detail.parents"); value: insp.pr ? insp.pr.parents.join("  ›  ") : "" }
+    Field { label: strings.t("detail.parents"); value: insp.pr ? insp.pr.parents.join("  ›  ") : ""; lines: 2 }
     Field { label: strings.t("detail.unit"); value: insp.pr ? insp.pr.unit : "" }
     Item {
       width: parent.width
@@ -151,6 +159,7 @@ Item {
       Chip {
         anchors.left: pkgLabel.right
         anchors.verticalCenter: pkgLabel.verticalCenter
+        maxWidth: parent.width - pkgLabel.width
         text: insp.pr && insp.pr.package !== null
               ? (insp.pr.package !== "" ? insp.pr.package : strings.t("detail.noPackage")) : ""
         tint: insp.pr && insp.pr.package === "" ? Commons.Color.warning : Commons.Color.accent
@@ -172,6 +181,8 @@ Item {
     id: peerCol
     x: procCol.x + procCol.width + insp.colGap
     width: procCol.width
+    height: insp.height
+    clip: true
     spacing: Style.space(4)
 
     Label {
@@ -205,11 +216,13 @@ Item {
             + (insp.p && insp.p.service !== "" ? "  ·  " + insp.p.service : "") : ""
       color: insp.dim
       font.pixelSize: Style.font.caption
+      wrapMode: Text.Wrap
+      maximumLineCount: 2
     }
     Item { width: 1; height: Style.space(2) }
-    Field { label: strings.t("detail.place"); value: insp.p ? [insp.p.city, insp.p.region, insp.p.country].filter(function(x) { return x !== "" }).join(", ") : "" }
-    Field { label: strings.t("detail.network"); value: Model.network(insp.p) }
-    Field { label: strings.t("detail.host"); value: insp.p ? insp.p.host : "" }
+    Field { label: strings.t("detail.place"); value: insp.p ? [insp.p.city, insp.p.region, insp.p.country].filter(function(x) { return x !== "" }).join(", ") : ""; lines: 2 }
+    Field { label: strings.t("detail.network"); value: Model.network(insp.p); lines: 2 }
+    Field { label: strings.t("detail.host"); value: insp.p ? insp.p.host : ""; lines: 2 }
     Field {
       label: strings.t("detail.firstSeen")
       value: insp.p && insp.p.firstSeen ? insp.agoText(insp.p.firstSeen)
@@ -220,7 +233,8 @@ Item {
       value: insp.item && insp.dir !== "listen" ? Model.endpoint(insp.item.laddr, insp.item.lport) : ""
       valueColor: insp.dim
     }
-    Row {
+    Flow {
+      width: parent.width
       visible: insp.ip !== ""
       spacing: Style.space(6)
       topPadding: Style.space(4)

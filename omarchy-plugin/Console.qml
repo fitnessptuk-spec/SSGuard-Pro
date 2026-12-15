@@ -22,7 +22,7 @@ Item {
     let request = null
     try { request = JSON.parse(String(payloadJson || "{}")) } catch (e) { request = null }
     if (request && typeof request === "object" && !Array.isArray(request)) view.focusOn(request)
-    Qt.callLater(function() { keyCatcher.forceActiveFocus() })
+    Qt.callLater(function() { view.focusFilter() })
   }
 
   function close() {

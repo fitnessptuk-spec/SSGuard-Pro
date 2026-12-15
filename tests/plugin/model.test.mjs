@@ -352,3 +352,25 @@ test("the bar connects only when the daemon asks", () => {
   assert.equal(M.firewallAsks(M.parseState(raw())), false)
   assert.equal(M.parseState(raw({ firewall: { mode: "evil" } })).firewall, null)
 })
+
+test("filter finds what the table shows, every word, in the reader's language", () => {
+  const s = M.parseState(raw({ rows: [
+    { proto: "tcp", laddr: "10.0.0.2", lport: 5000, raddr: "142.250.1.1", rport: 443, dir: "out", proc: "chrome(1)",
+      score: 2, level: "INFO", reasons: "", peer_info: { scope: "internet", org: "Google LLC" } },
+    { proto: "tcp", laddr: "0.0.0.0", lport: 22, raddr: "", rport: 0, dir: "listen", proc: "sshd(2)",
+      score: 0, level: "INFO", reasons: "", peer_info: { scope: "any" } },
+  ] }))
+  const labels = { dir: { out: "wychodzące", listen: "nasłuchuje" }, scope: { any: "wszystkie adresy" } }
+  const names = (q) => plain(M.viewRows(s, "all", q, labels).map((r) => r.proc))
+  assert.deepEqual(names("outbound"), ["chrome(1)"])
+  assert.deepEqual(names("listening"), ["sshd(2)"])
+  assert.deepEqual(names("all addresses"), ["sshd(2)"])
+  assert.deepEqual(names("wychodzące"), ["chrome(1)"])
+  assert.deepEqual(names("wszystkie adresy"), ["sshd(2)"])
+  assert.deepEqual(names("chrome google"), ["chrome(1)"])
+  assert.deepEqual(names("  chrome   GOOGLE "), ["chrome(1)"])
+  assert.deepEqual(names("chrome sshd"), [])
+  assert.deepEqual(names(""), ["chrome(1)", "sshd(2)"])
+  // no labels given: the English words still work
+  assert.equal(M.viewRows(s, "all", "outbound").length, 1)
+})

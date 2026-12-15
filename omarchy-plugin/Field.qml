@@ -31,7 +31,7 @@ Item {
     anchors.right: parent.right
     text: field.value
     color: field.valueColor
-    wrapMode: field.lines > 1 ? Text.WrapAnywhere : Text.NoWrap
+    wrapMode: field.lines > 1 ? Text.Wrap : Text.NoWrap
     maximumLineCount: field.lines
     font.pixelSize: field.mono ? Style.font.caption : Style.font.bodySmall
   }

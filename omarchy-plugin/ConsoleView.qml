@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import qs.Commons
 import qs.Commons as Commons
+import qs.Ui
 import "Model.js" as Model
 
 // The full-screen console's content: a threat gauge, live activity and the
@@ -34,7 +35,14 @@ Item {
   // inspector until a row is picked again.
   property var pinnedEvent: null
 
-  readonly property var rows: Model.viewRows(guard, view, query)
+  // what the table shows for direction and scope codes, so the filter finds them in this language too
+  readonly property var shownLabels: ({
+    dir: { out: strings.t("dir.out"), in: strings.t("dir.in"), listen: strings.t("dir.listen") },
+    scope: { internet: strings.t("scope.internet"), lan: strings.t("scope.lan"), loopback: strings.t("scope.loopback"),
+             "link-local": strings.t("scope.link-local"), multicast: strings.t("scope.multicast"),
+             any: strings.t("scope.any"), other: strings.t("scope.other") }
+  })
+  readonly property var rows: Model.viewRows(guard, view, query, shownLabels)
   readonly property var counts: Model.viewCounts(guard)
   readonly property int selectedIndex: {
     let i = Model.indexOfKey(rows, selectedKey)
@@ -67,6 +75,13 @@ Item {
     selectedKey = Model.rowKey(rows[i])
     table.positionViewAtIndex(i, ListView.Contain)
   }
+
+  // The filter line owns the keyboard: typing (input methods included) goes
+  // into it, and it hands every key to handleKey() first.
+  function focusFilter() {
+    filterInput.forceActiveFocus()
+  }
+  onQueryChanged: if (filterInput.text !== query) filterInput.text = query
 
   function setQuery(text) {
     query = text
@@ -134,10 +149,12 @@ Item {
       select(0)
     } else if (event.key === Qt.Key_End && query === "") {
       select(rows.length - 1)
-    } else if (event.text && event.text.length === 1 && event.text.charCodeAt(0) >= 32
+    } else if (!filterInput.activeFocus && event.text && event.text.length === 1 && event.text.charCodeAt(0) >= 32
                && event.text.charCodeAt(0) !== 127
                && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))) {
+      // the filter line lost the keyboard (a click elsewhere): take it back with this key
       setQuery(query + event.text)
+      focusFilter()
     } else {
       return false
     }
@@ -592,13 +609,70 @@ Item {
       border.width: 1
       border.color: cv.query !== "" ? Util.alpha(cv.tone, 0.8) : cv.faint
       Label {
+        id: magnifier
         anchors.left: parent.left
         anchors.leftMargin: Style.space(12)
-        anchors.right: parent.right
-        anchors.rightMargin: Style.space(12)
         anchors.verticalCenter: parent.verticalCenter
-        text: "\u{F0349}  " + (cv.query !== "" ? cv.query + "▏" : strings.t("console.filter"))   // md-magnify
-        color: cv.query !== "" ? cv.fg : cv.dim
+        text: "\u{F0349}"      // md-magnify
+        color: cv.query !== "" ? cv.tone : cv.dim
+        font.pixelSize: Style.font.body
+        elide: Text.ElideNone
+      }
+      FilterInput {
+        id: filterInput
+        anchors.left: magnifier.right
+        anchors.leftMargin: Style.space(8)
+        anchors.right: clearMark.visible ? clearMark.left : parent.right
+        anchors.rightMargin: clearMark.visible ? Style.space(6) : Style.space(12)
+        anchors.verticalCenter: parent.verticalCenter
+        keyHandler: keyProxy
+        color: cv.fg
+        font.family: Style.font.family
+        font.pixelSize: Style.font.body
+        maximumLength: 120
+        onTextChanged: if (text !== cv.query) cv.setQuery(text)
+      }
+      Label {
+        anchors.fill: filterInput
+        verticalAlignment: Text.AlignVCenter
+        visible: cv.query === "" && filterInput.preeditText === ""
+        text: strings.t("console.filter")
+        color: cv.dim
+        font.pixelSize: Style.font.body
+      }
+      Label {
+        id: clearMark
+        anchors.right: parent.right
+        anchors.rightMargin: Style.space(10)
+        anchors.verticalCenter: parent.verticalCenter
+        visible: cv.query !== ""
+        text: "\u{F0156}"      // md-close
+        color: clearMouse.containsMouse ? cv.fg : cv.dim
+        font.pixelSize: Style.font.body
+        elide: Text.ElideNone
+        MouseArea {
+          id: clearMouse
+          anchors.fill: parent
+          anchors.margins: -Style.space(4)
+          hoverEnabled: true
+          cursorShape: Qt.PointingHandCursor
+          onClicked: { cv.setQuery(""); cv.focusFilter() }
+        }
+      }
+      // a click anywhere in the box gives it the keyboard
+      MouseArea {
+        anchors.fill: parent
+        z: -1
+        cursorShape: Qt.IBeamCursor
+        onClicked: cv.focusFilter()
+      }
+    }
+
+    // FilterInput hands every key here first; what is not used is typed.
+    Item {
+      id: keyProxy
+      Keys.onPressed: function(event) {
+        if (cv.handleKey(event)) event.accepted = true
       }
     }
 
