@@ -27,6 +27,8 @@ StateDirectory=ssguard-pro
 StateDirectoryMode=0700
 LogsDirectory=ssguard-pro
 LogsDirectoryMode=0750
+# answers "always" in the bar become rules here (the rest of /etc stays read-only)
+ReadWritePaths=-/etc/ssguard-pro/rules.d
 
 # firewall (when [firewall] mode is not off): the table goes away with the service,
 # even after a crash – unless fail_closed asks to keep new connections blocked

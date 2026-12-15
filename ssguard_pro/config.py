@@ -44,6 +44,11 @@ def default_geo_dir() -> str:
     return "/var/lib/ssguard-pro/geo" if _is_root() else "~/.local/state/ssguard-pro/geo"
 
 
+def default_control_socket() -> str:
+    from .control import default_control_socket as _d
+    return _d()
+
+
 def default_rules_dir() -> str:
     from .rules import default_rules_dir as _d
     return _d()
@@ -83,8 +88,12 @@ class Config:
     # application firewall (firewall.py): off | shadow (rules as a dry run) | enforce
     firewall: str = "off"
     firewall_queue: int = 4242
-    firewall_default: str = "allow"      # when no rule matches
+    firewall_default: str = "allow"      # when no rule matches: allow | deny | ask
     firewall_fail_closed: bool = False   # enforce only: block when SSGuard Pro cannot answer
+    ask_timeout: float = 30.0            # s a prompt waits for an answer
+    ask_fallback: str = "allow"          # ask, but no bar is connected to ask
+    timeout_action: str = "deny"         # ask, and nobody answered in time
+    control_socket: str = field(default_factory=lambda: default_control_socket())
     rules_dir: str = field(default_factory=lambda: default_rules_dir())
 
 
@@ -211,11 +220,20 @@ def load_config(explicit=None) -> Config:
         cfg.firewall = "off"
     cfg.firewall_queue = min(65535, max(0, num(fw, "queue", int, cfg.firewall_queue)))
     default = (fw.get("default_action", cfg.firewall_default) or "").strip().lower()
-    if default in ("allow", "deny"):
+    if default in ("allow", "deny", "ask"):
         cfg.firewall_default = default
     else:
-        print("[!] SSGuard Pro: default_action must be allow or deny – using allow", file=sys.stderr)
+        print("[!] SSGuard Pro: default_action must be allow, deny or ask – using allow", file=sys.stderr)
         cfg.firewall_default = "allow"
+    cfg.ask_timeout = min(300.0, max(5.0, num(fw, "ask_timeout", float, cfg.ask_timeout)))
+    for key, attr in (("ask_fallback", "ask_fallback"), ("timeout_action", "timeout_action")):
+        val = (fw.get(key, getattr(cfg, attr)) or "").strip().lower()
+        if val in ("allow", "deny"):
+            setattr(cfg, attr, val)
+        else:
+            print(f"[!] SSGuard Pro: {key} must be allow or deny – keeping {getattr(cfg, attr)}",
+                  file=sys.stderr)
+    cfg.control_socket = (fw.get("control_socket", cfg.control_socket) or "").strip()
     cfg.firewall_fail_closed = _truthy(fw.get("fail_closed"), cfg.firewall_fail_closed)
     cfg.rules_dir = (fw.get("rules_dir", cfg.rules_dir) or "").strip() or default_rules_dir()
 

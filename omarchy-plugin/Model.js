@@ -17,7 +17,7 @@ var MAX_TEXT = 160
 
 var LEVEL_RANK = { "INFO": 0, "WARN": 1, "CRITICAL": 2 }
 var DIRECTIONS = ["in", "out", "listen"]
-var KINDS = ["NEW", "CLOSED", "NEW_LISTEN", "LISTEN_CLOSED", "ALERT", "WOULD_ASK", "WOULD_BLOCK", "BLOCKED"]
+var KINDS = ["NEW", "CLOSED", "NEW_LISTEN", "LISTEN_CLOSED", "ALERT", "WOULD_ASK", "WOULD_BLOCK", "BLOCKED", "ALLOWED"]
 
 function text(value, max) {
   if (value === null || value === undefined) return ""
@@ -207,8 +207,126 @@ function parseState(raw) {
     // null: a daemon older than 1.3, which knows nothing about locations
     geo: d.geo && typeof d.geo === "object" ? geoInfo(d.geo) : null,
     rows: Array.isArray(d.rows) ? d.rows.slice(0, MAX_ROWS).map(row) : [],
-    recent: Array.isArray(d.recent) ? d.recent.slice(-MAX_EVENTS).map(event) : []
+    recent: Array.isArray(d.recent) ? d.recent.slice(-MAX_EVENTS).map(event) : [],
+    firewall: firewallInfo(d.firewall)
   }
+}
+
+// ───────────────────────── firewall (daemon 0.4+) ─────────────────────────
+
+var FW_MODES = ["shadow", "enforce"]
+var FW_DEFAULTS = ["allow", "deny", "ask"]
+
+// null: no firewall running
+function firewallInfo(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null
+  if (FW_MODES.indexOf(raw.mode) < 0) return null
+  return {
+    mode: raw.mode,
+    defaultAction: FW_DEFAULTS.indexOf(raw.default_action) >= 0 ? raw.default_action : "allow",
+    active: raw.active === true,
+    pending: Math.round(num(raw.pending, 0, 1000, 0)),
+    rules: Math.round(num(raw.rules, 0, 1e6, 0)),
+    denied: Math.round(num(raw.denied, 0, 1e12, 0))
+  }
+}
+
+// The bar connects to the control socket only when there is something to ask.
+function firewallAsks(state) {
+  var fw = state && state.firewall
+  return !!(fw && fw.active && fw.mode === "enforce" && fw.defaultAction === "ask")
+}
+
+var MAX_LINE = 64 * 1024
+var MAX_PROMPTS = 50
+var PROMPT_SCOPES = ["once", "session", "forever"]
+var PROMPT_TARGETS = ["destination", "port", "anywhere"]
+var CLOSE_HOW = ["user", "timeout", "rule", "no-client"]
+
+function ipText(v) {
+  var s = text(v, 64)
+  return /^[0-9A-Fa-f:.]+$/.test(s) ? s : ""
+}
+
+function promptInfo(raw) {
+  var p = obj(raw)
+  var id = typeof p.id === "string" && /^p[0-9]{1,12}$/.test(p.id) ? p.id : ""
+  var daddr = ipText(p.daddr)
+  if (!id || !daddr) return null
+  var a = obj(p.app)
+  var app = procInfo(a)
+  app.uid = Math.round(num(a.uid, -1, 4294967295, -1))
+  return {
+    id: id,
+    ts: num(p.ts, 0, 1e11, 0),
+    expires: num(p.expires, 0, 1e11, 0),
+    timeout: num(p.timeout, 1, 3600, 30),
+    proto: p.proto === "udp" ? "udp" : "tcp",
+    daddr: daddr,
+    dport: port(p.dport),
+    app: app,
+    peer: peerInfo(p.peer)
+  }
+}
+
+// One line from the control socket → a checked message, or null.
+function parseControl(line) {
+  if (typeof line !== "string" || line.length === 0 || line.length > MAX_LINE) return null
+  var m
+  try {
+    m = JSON.parse(line)
+  } catch (e) {
+    return null
+  }
+  if (!m || typeof m !== "object" || Array.isArray(m)) return null
+  if (m.type === "hello") {
+    var list = Array.isArray(m.prompts) ? m.prompts.slice(0, MAX_PROMPTS).map(promptInfo) : []
+    return { type: "hello", prompts: list.filter(function(p) { return p !== null }) }
+  }
+  if (m.type === "prompt") {
+    var pr = promptInfo(m.prompt)
+    return pr ? { type: "prompt", prompt: pr } : null
+  }
+  if (m.type === "prompt-closed") {
+    if (typeof m.id !== "string" || !/^p[0-9]{1,12}$/.test(m.id)) return null
+    return { type: "prompt-closed", id: m.id, action: m.action === "deny" ? "deny" : "allow",
+             how: CLOSE_HOW.indexOf(m.how) >= 0 ? m.how : "rule" }
+  }
+  if (m.type === "error") return { type: "error", error: text(m.error, 200) }
+  return null
+}
+
+function addPrompt(list, p) {
+  var out = (list || []).filter(function(x) { return x.id !== p.id })
+  out.push(p)
+  return out.slice(-MAX_PROMPTS)
+}
+
+function removePrompt(list, id) {
+  return (list || []).filter(function(x) { return x.id !== id })
+}
+
+// The message the bar sends back; null when an argument is not one we know.
+function verdictLine(id, action, scope, target) {
+  if (typeof id !== "string" || !/^p[0-9]{1,12}$/.test(id)) return null
+  if (action !== "allow" && action !== "deny") return null
+  if (PROMPT_SCOPES.indexOf(scope) < 0 || PROMPT_TARGETS.indexOf(target) < 0) return null
+  return JSON.stringify({ type: "verdict", id: id, action: action, scope: scope, target: target }) + "\n"
+}
+
+function secondsLeft(p, nowSec) {
+  if (!p || !p.expires) return 0
+  return Math.max(0, Math.ceil(p.expires - nowSec))
+}
+
+// The program as people know it: its file name, else the process name, else the user.
+function appTitle(p) {
+  if (!p) return ""
+  var a = p.app
+  if (a.exe) return a.exe.split("/").pop()
+  if (a.name) return a.name
+  if (a.unit) return a.unit
+  return ""
 }
 
 // Two daemons may write state (the root service and a per-user instance);

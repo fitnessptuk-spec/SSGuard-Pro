@@ -300,11 +300,15 @@ def dir_signature(directory: str):
 
 @dataclass
 class Decision:
-    action: str               # allow | deny
-    rule: Rule | None = None  # None: the default action
+    action: str               # allow | deny | ask (no rule, default_action = ask)
+    rule: Rule | None = None  # the rule that decided, if any
+    how: str = ""             # "" (rule or default) | user | timeout | no-client
+    scope: str = ""           # for how == user: once | session | forever
 
     @property
     def source(self) -> str:
+        if self.how:
+            return self.how if self.rule is None or self.how != "user" else f"user:{self.rule.id}"
         return self.rule.id if self.rule else "default"
 
 

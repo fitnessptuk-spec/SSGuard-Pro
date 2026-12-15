@@ -19,6 +19,35 @@ from .intel import Intel
 from .snapshot import run_snapshot
 from .ui import UI, firewall_line
 
+_SCOPE_TEXT = {"once": "this connection", "session": "until restart", "forever": "always"}
+
+
+def decision_event(d, enforcing: bool, ask_timeout: float = 30):
+    """(event kind, reason) for a firewall decision."""
+    scope = _SCOPE_TEXT.get(d.scope, d.scope)
+    if d.action in ("allow", "ask"):
+        if d.how == "user":
+            return "ALLOWED", f"allowed by you – {scope}"
+        if d.how == "timeout":
+            return "ALLOWED", f"no answer in {ask_timeout:g} s – timeout_action = allow"
+        if d.how == "no-client":
+            return "WOULD_ASK", "no rule and no bar connected to ask – allowed (ask_fallback)"
+        if d.action == "ask":
+            return "WOULD_ASK", "no rule – the firewall would ask (shadow mode: allowed)"
+        return "WOULD_ASK", "no rule – allowed by default"
+    if d.how == "user":
+        why = f"blocked by you – {scope}"
+    elif d.how == "timeout":
+        why = f"no answer in {ask_timeout:g} s – timeout_action = deny"
+    elif d.how == "no-client":
+        why = "no rule and no bar connected to ask – ask_fallback = deny"
+    elif d.rule is not None:
+        why = f"rule {d.rule.id}: {d.rule.describe()}"
+    else:
+        why = "no rule – default_action = deny"
+    return ("BLOCKED", why) if enforcing else ("WOULD_BLOCK", f"{why} (shadow mode: allowed)")
+
+
 class FirewallFatal(RuntimeError):
     """The firewall thread died in fail_closed mode: the daemon must exit with an error."""
 
@@ -223,8 +252,9 @@ class Watcher:
     def _firewall_events(self) -> list:
         """Events for flows the firewall saw for the first time with a given decision.
 
-        WOULD_ASK   no rule matched and the default allowed it (phase 3 will ask)
-        BLOCKED     denied – by a rule or by default_action = deny (enforce)
+        WOULD_ASK   no rule matched and the default let it through (or the dry run would ask)
+        ALLOWED     you allowed it in the bar, or a prompt timed out with timeout_action = allow
+        BLOCKED     denied – by a rule, by you, by a timeout or by default_action = deny (enforce)
         WOULD_BLOCK the same in shadow mode: nothing was blocked
         Flows a rule allows make no event.
         """
@@ -234,20 +264,14 @@ class Watcher:
         enforcing = self.firewall.enforcing
         for flow in self.firewall.drain():
             d = flow.decision
-            if not flow.first or d is None or (d.action == "allow" and d.rule is not None):
+            if not flow.first or d is None or (d.action == "allow" and d.rule is not None and not d.how):
                 continue
             p = flow.process
             if p is not None:
                 label = f"{p.name or '?'}({p.pid})"
             else:
                 label = f"(uid {flow.uid})" if flow.uid is not None else "(?)"
-            if d.action == "allow":
-                kind = "WOULD_ASK"
-                reason = "no rule – allowed by default; the firewall would ask"
-            else:
-                kind = "BLOCKED" if enforcing else "WOULD_BLOCK"
-                why = f"rule {d.rule.id}: {d.rule.describe()}" if d.rule else "no rule – default_action = deny"
-                reason = why if enforcing else f"{why} (shadow mode: allowed)"
+            kind, reason = decision_event(d, enforcing, self.firewall.ask_timeout)
             ev = Event(
                 ts=flow.ts, kind=kind, level="INFO", score=0,
                 proto=flow.proto, state="NEW",
@@ -445,7 +469,7 @@ class Watcher:
                     if ev.kind == "ALERT":
                         self.session_alerts += 1
                     if ev.kind in ("ALERT", "NEW_LISTEN", "CLOSED", "LISTEN_CLOSED",
-                                   "WOULD_ASK", "WOULD_BLOCK", "BLOCKED"):
+                                   "WOULD_ASK", "WOULD_BLOCK", "BLOCKED", "ALLOWED"):
                         self.recent.append(ev)
                 self.recent = self.recent[-20:]
                 self._write_state(rows)

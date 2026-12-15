@@ -77,7 +77,8 @@ daemon (and editable by hand):
 - `duration`: `once`, `until-restart` (in memory), `forever`, or an end time.
 - Precedence: the most specific rule wins; on a tie, `deny` beats `allow`.
 - No rule: `default_action` from the config (`allow` by default, so a headless boot is
-  never blocked). Phase 3 adds `ask`, which falls back to it when no plugin is connected.
+  never blocked). `ask` holds the connection for a prompt; with no plugin connected
+  `ask_fallback` (allow) decides, and an unanswered prompt gets `timeout_action` (deny).
 - Prompt timeout (default 30 s): `timeout_action`, `deny` by default, never saved as a rule.
 
 **Host names.** Packets carry IPs. To show and match `registry.ollama.ai` instead of
@@ -138,6 +139,19 @@ confirmation the compositor draws) is an open question for a later phase.
      table unless `fail_closed` is on and the service failed (`$SERVICE_RESULT`).
    - In `fail_closed`, a dead firewall thread stops the daemon with exit code 3 and
      leaves the table, so systemd restarts it while nothing slips through.
-3. **Prompts** – control socket, plugin prompt card with scopes, timeout.
+3. **Prompts** – control socket, plugin prompt card with scopes, timeout. ✅
+   `default_action = ask`. Decisions:
+   - Held packets wait in the kernel; later packets of the same program → destination
+     (SYN retransmits, parallel connects) join the same prompt, and the answer releases all.
+   - Answers reach the firewall thread through a queue, so prompts have one owner; it
+     polls every 0.1 s while any prompt is open, every 0.5 s otherwise.
+   - Lost notifications are found as gaps in the kernel's sequential packet ids and
+     released one by one – a batch verdict would also release the held packets.
+   - "Always" writes `50-local.json` (the unit gains `ReadWritePaths=` for rules.d only);
+     if that fails the rule holds until restart and the bar is told.
+   - The firewall thread has its own `Intel` (geo, ASN, command line), so prompt details
+     never touch the watcher's caches from another thread.
+   - The plugin connects only when state.json says the daemon asks, and validates every
+     line (Model.parseControl) before anything reaches a PlainText label.
 4. **Names and management** – DNS answer map, rules list in the console (edit, delete).
 5. **Hardening** – watchdog, verdict-source checks, fuzzing of the netlink parser.

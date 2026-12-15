@@ -40,6 +40,29 @@ BarWidget {
 
   readonly property var history: source.history
 
+  // ───────────────────────── firewall prompts ─────────────────────────
+  // The daemon holds a connection until it is answered here (enforce + ask).
+  FirewallLink {
+    id: fwlink
+    wanted: Model.firewallAsks(root.guard)
+    onPromptArrived: root.openPrompt()
+  }
+  // previews: --set promptFixture=/path/to/prompt.json
+  property alias promptFixture: fwlink.fixture
+  property bool promptOpen: false
+  readonly property int promptCount: fwlink.prompts.length
+  onPromptCountChanged: if (promptCount === 0) promptOpen = false
+
+  function openPrompt() {
+    popupOpen = false
+    promptOpen = true
+  }
+  function closePrompt() { promptOpen = false }
+  QtObject {
+    id: promptOwner
+    function close() { root.promptOpen = false }
+  }
+
   // The full-screen console (an overlay of this same plugin, SUPER + CTRL + G).
   // `request` may name an event ({ ts, kind }) or a socket ({ key }) to open on.
   // Only numbers and the row key (already validated text) go into the payload,
@@ -94,23 +117,27 @@ BarWidget {
     bar: root.bar
     // A horizontal bar has room for the count beside the shield; a vertical
     // bar is only barSize wide, so there the count goes under the shield.
-    text: root.glyphs[root.status]
-          + (root.unseenCount > 0
+    text: (root.promptCount > 0 ? "\u{F088F}" : root.glyphs[root.status])    // md-shield_account: a question waits
+          + (root.promptCount > 0
+             ? (root.vertical ? "\n" : " ") + Commons.I18n.formatNumber(root.promptCount)
+             : root.unseenCount > 0
              ? (root.vertical ? "\n" : " ") + (root.vertical && root.unseenCount > 99 ? "99+" : Commons.I18n.formatNumber(root.unseenCount))
              : "")
     active: root.status === "critical" || root.status === "error"
-    foreground: root.status === "warning" ? Commons.Color.warning
+    foreground: root.promptCount > 0 || root.status === "warning" ? Commons.Color.warning
               : (root.bar ? root.bar.barForeground : Commons.Color.foreground)
     dimmed: root.offline
-    tooltipText: root.offline ? strings.t("tooltip.offline")
+    tooltipText: root.promptCount > 0 ? strings.tn("tooltip.prompts", root.promptCount).arg(Commons.I18n.formatNumber(root.promptCount))
+               : root.offline ? strings.t("tooltip.offline")
                : root.unseenCount > 0 ? strings.tn("tooltip.unseen", root.unseenCount).arg(Commons.I18n.formatNumber(root.unseenCount))
                : strings.t("tooltip.summary")
                    .arg(strings.t("status." + root.status))
                    .arg(Commons.I18n.formatNumber(root.guard.stats.conns))
                    .arg(Commons.I18n.formatNumber(root.guard.stats.listeners))
-    // left: open the HUD · right: mark alerts as seen
+    // left: the waiting question, else the HUD · right: mark alerts as seen
     onPressed: function(mouseButton) {
       if (mouseButton === Qt.RightButton) root.acknowledge()
+      else if (root.promptCount > 0) root.promptOpen = !root.promptOpen
       else root.popupOpen = !root.popupOpen
     }
   }
@@ -129,6 +156,25 @@ BarWidget {
     Hud {
       id: hud
       host: root
+      width: parent.width
+    }
+  }
+
+  // ───────────────────────── firewall question ─────────────────────────
+  PopupCard {
+    id: promptPopup
+    anchorItem: root
+    bar: root.bar
+    owner: promptOwner
+    open: root.promptOpen && root.promptCount > 0
+    borderColor: Commons.Color.warning
+    contentWidth: promptPopup.fittedContentWidth(Style.space(460))
+    contentHeight: promptPopup.fittedContentHeight(promptCard.implicitHeight)
+
+    PromptCard {
+      id: promptCard
+      host: root
+      link: fwlink
       width: parent.width
     }
   }

@@ -379,7 +379,7 @@ class ConfigTest(unittest.TestCase):
 
     def test_bad_default_action(self):
         with tempfile.NamedTemporaryFile("w", suffix=".conf", delete=False) as fh:
-            fh.write("[firewall]\ndefault_action = ask\n")
+            fh.write("[firewall]\ndefault_action = maybe\n")
         self.addCleanup(os.unlink, fh.name)
         with redirect_stderr(io.StringIO()):
             self.assertEqual(load_config(fh.name).firewall_default, "allow")

@@ -85,9 +85,18 @@ hook =
 #   enforce – denies what the rules (or default_action) deny: the program gets
 #             "connection refused" at once (BLOCKED events)
 mode = off
-# when no rule matches: allow | deny
-# deny blocks every program you have no rule for – test it in shadow mode first
+# when no rule matches: allow | deny | ask
+#   ask  – enforce: the connection waits while the bar asks you (Allow / Block, this
+#          time / until restart / always); "always" writes a rule to rules.d
+#   deny – blocks every program you have no rule for – test it in shadow mode first
 default_action = allow
+# ask: seconds a question waits, and what happens when nobody answers in time
+ask_timeout = 30
+timeout_action = deny
+# ask, but no bar is connected (nobody logged in, plugin not installed)
+ask_fallback = allow
+# where the bar connects (0660 root:ssguard-pro); empty = no prompts
+#control_socket = /run/ssguard-pro/control.sock
 # enforce only. off (default): if SSGuard Pro stops or cannot answer, traffic flows.
 # on: new connections are blocked until it is back (a clean stop still opens them)
 fail_closed = off

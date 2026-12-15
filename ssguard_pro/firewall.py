@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import errno
 import math
+import queue as queue_mod
 import os
 import shutil
 import subprocess
@@ -34,9 +35,10 @@ from collections import Counter, OrderedDict, deque
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import __version__
 from .intel import _unit
 from .nfqueue import NF_ACCEPT, NF_DROP, NF_REPEAT, NfQueue
-from .rules import Decision, decide, dir_signature, load_rules
+from .rules import Decision, RuleError, add_rule, decide, dir_signature, load_rules, new_id, parse_rule
 from .snapshot import Process, enrich_process
 from .sockdiag import SockDiag, SocketOwners, proc_net_lookup
 
@@ -200,11 +202,14 @@ class FirewallStats:
         self.flows = 0
         self.methods = Counter()
         self.lat = deque(maxlen=2000)
-        self.would_ask = 0      # no rule matched (the default applied): a prompt in phase 3
+        self.would_ask = 0      # first flows with no rule (a prompt, or one in a dry run)
         self.allowed = 0
         self.denied = 0         # denied (enforce) or would be denied (shadow)
         self.by_rule = Counter()
-        self.lost = 0           # ENOBUFS: notifications the kernel dropped
+        self.prompts = 0        # prompts shown
+        self.answered = 0
+        self.timeouts = 0
+        self.lost = 0           # notifications the kernel dropped (ENOBUFS / gaps in packet ids)
         self.unparsed = 0
 
     def add(self, flow: Flow) -> None:
@@ -218,11 +223,10 @@ class FirewallStats:
                     self.denied += 1
                 else:
                     self.allowed += 1
-                if d.rule is None:
-                    if flow.first:
-                        self.would_ask += 1
-                else:
+                if d.rule is not None:
                     self.by_rule[d.rule.id] += 1
+                elif not d.how and flow.first:
+                    self.would_ask += 1
 
     def snapshot(self) -> dict:
         with self.lock:
@@ -238,6 +242,9 @@ class FirewallStats:
                 "allowed": self.allowed,
                 "denied": self.denied,
                 "by_rule": dict(self.by_rule.most_common(20)),
+                "prompts": self.prompts,
+                "answered": self.answered,
+                "timeouts": self.timeouts,
                 "lat_avg_ms": round(sum(lat) / len(lat), 2) if lat else None,
                 "lat_p95_ms": round(lat[math.ceil(len(lat) * 0.95) - 1], 2) if lat else None,
                 "lat_max_ms": round(lat[-1], 2) if lat else None,
@@ -246,12 +253,50 @@ class FirewallStats:
             }
 
 
+@dataclass
+class Prompt:
+    """A connection held in the kernel until someone answers (or it times out)."""
+    id: str
+    key: tuple                 # (app, daddr, dport, proto): later packets of it wait here too
+    flow: Flow
+    packets: list
+    created: float
+    expires: float
+    info: dict = field(default_factory=dict)
+
+
+SCOPES = ("once", "session", "forever")
+TARGETS = ("destination", "port", "anywhere")
+MAX_PROMPTS = 50
+MAX_HELD_PER_PROMPT = 256
+MAX_SESSION_RULES = 1000
+
+
+def rule_for_answer(flow: Flow, action: str, target: str, rule_id: str) -> dict:
+    """The rule an answer creates: this program → this destination / port / anywhere."""
+    if flow.exe:
+        app = {"exe": flow.exe}
+    elif flow.unit:
+        app = {"unit": flow.unit}
+    elif flow.uid is not None:
+        app = {"user": flow.uid}
+    else:
+        app = "any"
+    rule = {"id": rule_id, "action": action, "app": app}
+    if target == "destination":
+        rule["dest"] = {"ip": flow.daddr, "port": flow.dport, "proto": flow.proto}
+    elif target == "port":
+        rule["dest"] = {"port": flow.dport, "proto": flow.proto}
+    return rule
+
+
 class Firewall:
     """Runs the queue in a thread; the watcher drains flows and reloads rules from its loop."""
 
     def __init__(self, queue: int = 4242, mode: str = "shadow", default_action: str = "allow",
                  fail_closed: bool = False, rules_dir: str = "", proc_root: str = "/proc",
-                 seen_size: int = 8192):
+                 seen_size: int = 8192, ask_timeout: float = 30.0, ask_fallback: str = "allow",
+                 timeout_action: str = "deny", intel=None):
         if mode not in ("shadow", "enforce"):
             raise ValueError(f"firewall mode {mode!r}")
         self.queue_num = queue
@@ -260,9 +305,15 @@ class Firewall:
         self.fail_closed = fail_closed and mode == "enforce"
         self.rules_dir = rules_dir
         self.rules = []
+        self.session_rules = []               # answers "until restart"
         self.rule_errors = []
         self._rules_sig = object()
         self.proc_root = proc_root
+        self.ask_timeout = ask_timeout
+        self.ask_fallback = ask_fallback
+        self.timeout_action = timeout_action
+        self.intel = intel                    # for prompts: geo/ASN and program details (own instance)
+        self.control = None                   # control.ControlServer: prompts go out through it
         self.stats = FirewallStats()
         self.error = None
         self.fatal = False                    # fail_closed and the thread died: stop the daemon
@@ -275,10 +326,20 @@ class Firewall:
         self._q = None
         self._ident = None
         self._recent_keys = OrderedDict()     # SYN retransmits of a flow: counted once
+        self._last_id = 0                     # packet ids are sequential: a gap = lost notifications
+        self._plock = threading.Lock()
+        self._pending = OrderedDict()         # prompt id → Prompt
+        self._by_key = {}                     # key → Prompt
+        self._answers = queue_mod.SimpleQueue()
+        self._seq = 0
 
     @property
     def enforcing(self) -> bool:
         return self.mode == "enforce"
+
+    @property
+    def asking(self) -> bool:
+        return self.enforcing and self.default_action == "ask"
 
     @property
     def fallback_verdict(self) -> int:
@@ -300,7 +361,7 @@ class Firewall:
         return True
 
     def decide(self, flow: Flow) -> Decision:
-        return decide(self.rules, flow, self.default_action)
+        return decide(self.rules + self.session_rules, flow, self.default_action)
 
     # ---------- life cycle ----------
     def start(self) -> None:
@@ -332,45 +393,83 @@ class Firewall:
         self._stop.set()
         self._thread.join(timeout=3)
         self.active = False
+        if self.control is not None:
+            self.control.close()
 
     # ---------- the thread ----------
     def _verdict_for(self, q):
-        """(verdict, mark, flow) for one queued packet. May raise: the caller falls back."""
+        """(verdict, mark, flow) for one queued packet; verdict None = hold it for a prompt.
+
+        May raise: the caller falls back.
+        """
         if q.packet is None or q.packet.proto not in ("tcp", "udp"):
             return NF_ACCEPT, None, None
         flow = self._ident.identify(q)
-        flow.decision = self.decide(flow)
-        if self.enforcing and flow.decision.action == "deny":
+        d = self.decide(flow)
+        if d.action == "ask" and self.enforcing:
+            if self.control is not None and self.control.clients > 0:
+                return None, None, flow
+            d = Decision(self.ask_fallback, how="no-client")
+        flow.decision = d
+        if self.enforcing and d.action == "deny":
             return NF_REPEAT, DENY_MARK, flow
         return NF_ACCEPT, None, flow
 
+    def _send(self, packet_id: int, action: str) -> None:
+        if action == "deny":
+            self._q.verdict(packet_id, NF_REPEAT, mark=DENY_MARK)
+        elif action == "allow":
+            self._q.verdict(packet_id, NF_ACCEPT)
+        else:
+            self._q.verdict(packet_id, self.fallback_verdict)
+
+    def _fill_gap(self, packet_id: int) -> None:
+        """Packets between the last id we saw and this one never reached us: release them.
+
+        Per id, never as a batch – a batch would also release the packets held for prompts.
+        """
+        gap = packet_id - self._last_id - 1
+        if self._last_id and 0 < gap:
+            with self.stats.lock:
+                self.stats.lost += gap
+            for pid in range(max(self._last_id + 1, packet_id - 65536), packet_id):
+                self._q.verdict(pid, self.fallback_verdict)
+        self._last_id = max(self._last_id, packet_id)
+
     def _loop(self) -> None:
-        recover = False
         try:
             while not self._stop.is_set():
+                self._service_prompts()
+                self._q.sock.settimeout(0.1 if self._pending else 0.5)
                 try:
                     batch = self._q.receive()
                 except TimeoutError:
                     continue
                 except OSError as e:
                     if e.errno == errno.ENOBUFS:
-                        with self.stats.lock:
-                            self.stats.lost += 1
-                        recover = True       # some packets wait for a verdict we never saw
-                        continue
+                        continue              # the next packet id shows the gap; _fill_gap releases it
                     raise
                 for q in batch:
                     verdict, mark, flow = self.fallback_verdict, None, None
+                    held = False
                     try:
+                        self._fill_gap(q.packet_id)
                         verdict, mark, flow = self._verdict_for(q)
+                        if verdict is None:
+                            held = self._hold(q, flow)
+                            if not held:      # too many prompts open: the fallback decides
+                                flow.decision = Decision(self.ask_fallback, how="no-client")
+                                verdict = NF_REPEAT if self.ask_fallback == "deny" else NF_ACCEPT
+                                mark = DENY_MARK if self.ask_fallback == "deny" else None
                     except Exception as e:   # a packet is never left waiting because of us
                         self.error = f"identify: {e!r}"
+                        verdict, mark = self.fallback_verdict, None
                     finally:
-                        if recover and q.packet_id > 0:
-                            # packets we never heard of (ENOBUFS): the fallback for all of them
-                            self._q.verdict(q.packet_id - 1, self.fallback_verdict, batch=True)
-                        recover = False
-                        self._q.verdict(q.packet_id, verdict, mark=mark)
+                        if not held:
+                            self._q.verdict(q.packet_id, verdict if verdict is not None else self.fallback_verdict,
+                                            mark=mark)
+                    if held:
+                        continue
                     if flow is None:
                         with self.stats.lock:
                             self.stats.unparsed += 1
@@ -386,11 +485,165 @@ class Firewall:
                 print(f"[!] SSGuard Pro: {self.error} – removing the table, traffic flows freely",
                       file=sys.stderr)
         finally:
+            # whatever still waits for an answer: the table is going away (or, fatal, stays shut)
+            try:
+                for p in list(self._pending.values()):
+                    for pid in p.packets:
+                        self._q.verdict(pid, self.fallback_verdict)
+            except OSError:
+                pass
+            with self._plock:
+                self._pending.clear()
+                self._by_key.clear()
             if not self.fatal:
                 nft_remove()
             self.active = False
             self._q.close()
             self._ident.close()
+
+    # ---------- prompts ----------
+    def _hold(self, q, flow: Flow) -> bool:
+        """Keep the packet for a prompt. False when there is no room for another one."""
+        key = (flow.app_key, flow.daddr, flow.dport, flow.proto)
+        with self._plock:
+            p = self._by_key.get(key)
+            if p is not None:
+                if len(p.packets) >= MAX_HELD_PER_PROMPT:
+                    return False
+                p.packets.append(q.packet_id)
+                return True
+            if len(self._pending) >= MAX_PROMPTS:
+                return False
+            self._seq += 1
+            now = time.time()
+            p = Prompt(id=f"p{self._seq}", key=key, flow=flow, packets=[q.packet_id],
+                       created=now, expires=now + self.ask_timeout)
+            self._pending[p.id] = p
+            self._by_key[key] = p
+        try:
+            p.info = self._prompt_info(p)
+        except Exception as e:                 # the prompt still goes out, with less detail
+            self.error = f"prompt details: {e!r}"
+            p.info = self._prompt_info(p, enrich=False)
+        with self.stats.lock:
+            self.stats.prompts += 1
+        if self.control is not None:
+            self.control.broadcast({"type": "prompt", "prompt": p.info})
+        return True
+
+    def _prompt_info(self, p: Prompt, enrich: bool = True) -> dict:
+        f = p.flow
+        app = {"uid": f.uid, "unit": f.unit, "method": f.method}
+        if f.process is not None:
+            app.update({"pid": f.process.pid, "name": f.process.name, "exe": f.process.exe,
+                        "user": f.process.user})
+            if enrich and self.intel is not None:
+                info = self.intel.process(f.process, True)
+                for k in ("cmdline", "parents", "started", "package", "deleted"):
+                    if k in info:
+                        app[k] = info[k]
+        peer = {}
+        if enrich and self.intel is not None:
+            peer = self.intel.peer(f.daddr, f.dport, f.proto)
+        return {"id": p.id, "ts": round(p.created, 3), "expires": round(p.expires, 3),
+                "timeout": self.ask_timeout, "proto": f.proto, "daddr": f.daddr, "dport": f.dport,
+                "app": app, "peer": peer, "scopes": list(SCOPES), "targets": list(TARGETS)}
+
+    def pending_prompts(self) -> list:
+        with self._plock:
+            return [p.info for p in self._pending.values()]
+
+    def answer(self, peer: dict, msg: dict):
+        """From the control thread: check the message, queue it for the firewall thread."""
+        pid = msg.get("id")
+        action, scope, target = msg.get("action"), msg.get("scope", "once"), msg.get("target", "destination")
+        if not isinstance(pid, str) or action not in ("allow", "deny") or scope not in SCOPES \
+                or target not in TARGETS:
+            return {"type": "error", "id": pid if isinstance(pid, str) else None,
+                    "error": "verdict needs id, action allow|deny, scope once|session|forever, "
+                             "target destination|port|anywhere"}
+        with self._plock:
+            known = pid in self._pending
+        if not known:
+            return {"type": "error", "id": pid, "error": "no such prompt (answered or timed out)"}
+        self._answers.put((pid, action, scope, target, peer))
+        return None
+
+    def _service_prompts(self) -> None:
+        while True:
+            try:
+                pid, action, scope, target, peer = self._answers.get_nowait()
+            except queue_mod.Empty:
+                break
+            self._apply_answer(pid, action, scope, target, peer)
+        if self._pending:
+            now = time.time()
+            for p in list(self._pending.values()):
+                if p.expires <= now:
+                    with self.stats.lock:
+                        self.stats.timeouts += 1
+                    self._resolve(p, Decision(self.timeout_action, how="timeout"))
+
+    def _apply_answer(self, pid, action, scope, target, peer) -> None:
+        with self._plock:
+            p = self._pending.get(pid)
+        if p is None:
+            return
+        rule = None
+        if scope != "once":
+            raw = rule_for_answer(p.flow, action, target, new_id())
+            raw["created"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            raw["by"] = f"uid {peer.get('uid')}"
+            try:
+                if scope == "forever" and self.rules_dir:
+                    rule = add_rule(self.rules_dir, raw)
+                    self.reload_rules(force=True)
+                else:
+                    raise RuleError("session")
+            except (OSError, RuleError) as e:
+                if scope == "forever":
+                    print(f"[!] SSGuard Pro: cannot save the rule ({e}) – it holds until restart",
+                          file=sys.stderr)
+                    if self.control is not None:
+                        self.control.broadcast({"type": "error", "id": pid,
+                                                "error": f"could not save the rule: {e}"})
+                rule = parse_rule(raw, "session")
+                self.session_rules = (self.session_rules + [rule])[-MAX_SESSION_RULES:]
+        print(f"[i] SSGuard Pro: prompt {pid} ({p.flow.app_key} → {p.flow.daddr}:{p.flow.dport}/"
+              f"{p.flow.proto}): {action}, {scope}, {target} – by uid {peer.get('uid')} pid {peer.get('pid')}",
+              file=sys.stderr)
+        with self.stats.lock:
+            self.stats.answered += 1
+        self._resolve(p, Decision(action, rule, how="user", scope=scope))
+        if rule is not None:
+            # the new rule may settle other prompts too (e.g. "anywhere" for this program)
+            for other in list(self._pending.values()):
+                d = self.decide(other.flow)
+                if d.action in ("allow", "deny") and d.rule is not None:
+                    self._resolve(other, d)
+
+    def _resolve(self, p: Prompt, d: Decision) -> None:
+        with self._plock:
+            if self._pending.pop(p.id, None) is None:
+                return
+            self._by_key.pop(p.key, None)
+        for pid in p.packets:
+            self._send(pid, d.action)
+        p.flow.decision = d
+        self._record(p.flow)
+        if self.control is not None:
+            self.control.broadcast({"type": "prompt-closed", "id": p.id, "action": d.action,
+                                    "how": d.how or "rule"})
+
+    def hello(self) -> dict:
+        return {"type": "hello", "version": __version__, "mode": self.mode,
+                "default_action": self.default_action, "ask_timeout": self.ask_timeout,
+                "prompts": self.pending_prompts()}
+
+    def on_message(self, peer: dict, msg: dict):
+        if msg.get("type") == "verdict":
+            return self.answer(peer, msg)
+        return {"type": "error", "error": f"unknown message type {str(msg.get('type'))[:40]!r}"}
 
     def _record(self, flow: Flow) -> None:
         # a retransmitted SYN of the same flow within a few seconds is the same flow
@@ -430,7 +683,10 @@ class Firewall:
         s.update({"mode": self.mode, "queue": self.queue_num, "active": self.active,
                   "default_action": self.default_action, "fail_closed": self.fail_closed,
                   "rules": sum(1 for r in self.rules if not r.expired(now)),
+                  "session_rules": len(self.session_rules),
                   "rule_errors": self.rule_errors[:10],
+                  "pending": len(self._pending),
+                  "clients": self.control.clients if self.control is not None else 0,
                   "error": self.error})
         return s
 
@@ -443,8 +699,12 @@ def start_firewall(cfg):
         print("[!] SSGuard Pro: the firewall needs root (CAP_NET_ADMIN) – running without it",
               file=sys.stderr)
         return None
+    from .intel import Intel
     fw = Firewall(cfg.firewall_queue, mode=cfg.firewall, default_action=cfg.firewall_default,
-                  fail_closed=cfg.firewall_fail_closed, rules_dir=cfg.rules_dir)
+                  fail_closed=cfg.firewall_fail_closed, rules_dir=cfg.rules_dir,
+                  ask_timeout=cfg.ask_timeout, ask_fallback=cfg.ask_fallback,
+                  timeout_action=cfg.timeout_action,
+                  intel=Intel(cfg, background=False))    # its own: the firewall thread uses it alone
     try:
         fw.start()
     except Exception as e:
@@ -453,6 +713,16 @@ def start_firewall(cfg):
         return None
     for err in fw.rule_errors:
         print(f"[!] SSGuard Pro rules: {err}", file=sys.stderr)
+    if cfg.control_socket:
+        from .control import ControlServer
+        server = ControlServer(cfg.control_socket, cfg.state_group,
+                               on_message=fw.on_message, hello=fw.hello)
+        try:
+            server.start()
+            fw.control = server
+        except OSError as e:
+            print(f"[!] SSGuard Pro: no control socket ({e}) – nothing can be asked, "
+                  f"ask_fallback = {cfg.ask_fallback} decides", file=sys.stderr)
     return fw
 
 

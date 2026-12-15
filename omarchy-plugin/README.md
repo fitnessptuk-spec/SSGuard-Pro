@@ -13,11 +13,23 @@ SSGuard Pro daemon writes. The plugin never looks at the network itself.
 | yellow shield `!` + number | warning / new alerts you haven't looked at |
 | red shield `!` + number | threat detected |
 | crossed-out shield, dimmed | the daemon isn't running |
+| shield with a person + number | the firewall asks you about that many connections |
 
 On a vertical bar (left or right) the count sits under the shield instead of beside it.
 
 **Left click** opens the HUD (closing it marks the alerts as seen), **right click**
-marks the alerts as seen without opening it. The HUD's **Console** button opens the
+marks the alerts as seen without opening it. While the firewall waits for an answer,
+left click opens the question instead.
+
+## Firewall questions
+
+With the daemon's firewall in `enforce` mode and `default_action = ask`, a connection
+no rule covers waits, and a card opens from the shield on its own: the program, the
+destination, what to remember (this address and port / the port anywhere / anywhere)
+and for how long (this time only / until restart / always), then **Allow** or **Block**.
+The countdown shows how long the connection waits before `timeout_action` decides.
+The plugin talks to `/run/ssguard-pro/control.sock` (the `ssguard-pro` group) only while
+the daemon says it asks. The HUD's **Console** button opens the
 console, and **Live view** opens `ssguard-pro` in a terminal.
 
 ## The console — `Super + Ctrl + G`

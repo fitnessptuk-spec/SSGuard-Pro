@@ -3,9 +3,9 @@
 > **SSGuard Pro** grows out of [SSGuard](https://github.com/fitnessptuk-spec/SSGuard) towards an
 > interactive application firewall: new outbound connections are held until a rule or
 > you allow or block them. Work in progress – see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
-> Phases 1–2 are in: the program behind every new outbound connection, rules
-> (`ssguard-pro rules`), a dry-run `shadow` mode and an `enforce` mode that blocks.
-> Prompts in the bar come next.
+> Phases 1–3 are in: the program behind every new outbound connection, rules
+> (`ssguard-pro rules`), a dry-run `shadow` mode, an `enforce` mode that blocks, and
+> **prompts in the bar** – allow or block, this time, until restart or always.
 
 **`ss -tunap`, but live.** Every few seconds SSGuard Pro snapshots the TCP/UDP socket table,
 detects **new connections and new listening ports**, scores the risk with rules
@@ -267,8 +267,8 @@ Without the group the file falls back to `0600`. The group is set by `state_grou
 SSGuard Pro is growing an interactive application firewall (see
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)). nftables hands it the first packet of every
 new outbound TCP/UDP connection; it works out the program behind it (exe, systemd unit,
-user), checks your rules and answers. Prompts in the bar come in phase 3 – until then,
-connections without a rule get `default_action`.
+user), checks your rules and answers. With `default_action = ask` a connection no rule
+covers waits while the bar asks you.
 
 | `[firewall] mode` | what happens |
 |---|---|
@@ -284,6 +284,25 @@ sudo ./bin/ssguard-pro --firewall enforce --mode stream  # BLOCKED / WOULD-ASK l
 For the service, set `mode` in the `[firewall]` section of `/etc/ssguard-pro/ssguard-pro.conf`
 and restart it. A blocked program gets "connection refused" straight away (TCP reset,
 ICMP for UDP), not a two-minute timeout.
+
+### Prompts
+
+![SSGuard Pro asks whether ollama may connect](docs/screenshots/prompt.png)
+
+With `mode = enforce` and `default_action = ask`, a connection no rule covers is held in
+the kernel and the shield on the bar opens a card: the program (path, user, service,
+command line, who started it) and the destination (address, host, place, network owner).
+Pick what to remember – this address and port, the port anywhere, or anywhere – and for
+how long – this time only, until restart, or always (a rule in `50-local.json`) – then
+**Allow** or **Block**. Other questions the new rule already answers close by themselves.
+
+- Nobody answers within `ask_timeout` (30 s): `timeout_action` (deny).
+- No bar connected (nobody logged in, plugin not installed): `ask_fallback` (allow), so a
+  boot or a headless machine is never stuck.
+- The bar talks to `/run/ssguard-pro/control.sock`, which only members of the
+  `ssguard-pro` group can open; every answer is logged with the uid and pid that gave it.
+- A program waiting on a question sees a slow connect, not an error: TCP retries on its
+  own, and the answer applies to the retries too.
 
 ### Rules
 
@@ -384,9 +403,10 @@ ssguard_pro/     modules: snapshot (parsing ss), classify (rules), watcher (loop
                  state.json), intel (context), mmdb (offline IP database reader),
                  geoupdate (DB-IP download), baseline (learning mode), events,
                  alerts (notify/log/hook), ui (live/stream), cli, config;
-                 firewall (nftables, shadow/enforce), rules + rulescli (rule files,
-                 `ssguard-pro rules`), nfqueue and netlink (the queue over netlink),
-                 sockdiag (packet → socket → process)
+                 firewall (nftables, shadow/enforce, prompts), control (the socket
+                 the bar talks to), rules + rulescli (rule files, `ssguard-pro rules`),
+                 nfqueue and netlink (the queue over netlink), sockdiag (packet →
+                 socket → process)
 bin/ssguard-pro      launcher (repository + system install)
 config/          example configuration, rules.d/00-system.json (DNS, NTP, DHCP)
 packaging/       systemd units (the service, the monthly geo database update)

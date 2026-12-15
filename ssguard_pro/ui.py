@@ -13,6 +13,7 @@ KIND_LABELS = {
     "WOULD_ASK": "WOULD-ASK",
     "WOULD_BLOCK": "WOULD-BLOCK",
     "BLOCKED": "BLOCKED",
+    "ALLOWED": "ALLOWED",
 }
 LEVEL_LABELS = {"CRITICAL": "CRITICAL", "WARN": "WARNING", "INFO": "INFO"}
 LEVEL_CODES = {"CRITICAL": "1;31", "WARN": "33", "INFO": "2"}
@@ -43,6 +44,11 @@ def firewall_line(fw: dict) -> str:
              f"lookup avg {avg:g} ms · p95 {p95:g} ms" if avg is not None else "lookup: –",
              f"would ask: {fw.get('would_ask', 0)}",
              f"{'blocked' if mode == 'enforce' else 'would block'}: {fw.get('denied', 0)}"]
+    if fw.get("prompts"):
+        parts.append(f"prompts: {fw['prompts']} (answered {fw.get('answered', 0)}, "
+                     f"timed out {fw.get('timeouts', 0)})")
+    if fw.get("default_action") == "ask" and mode == "enforce":
+        parts.append(f"bar: {'connected' if fw.get('clients') else 'not connected'}")
     if fw.get("rule_errors"):
         parts.append(f"rule errors: {len(fw['rule_errors'])}")
     if fw.get("lost"):

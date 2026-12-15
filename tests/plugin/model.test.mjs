@@ -282,3 +282,73 @@ test("old daemons: no geo, reasons instead of a breakdown", () => {
   assert.deepEqual(plain(M.scoreParts(s.rows[0]).map((p) => p.reason)), ["a", "b"])
   assert.equal(M.scoreParts(M.row({ score: 0 })).length, 0)
 })
+
+// ───────────────────────── firewall prompts (control socket) ─────────────────────────
+
+const PROMPT = {
+  id: "p7", ts: NOW, expires: NOW + 30, timeout: 30, proto: "tcp", daddr: "104.18.32.47", dport: 443,
+  app: { pid: 42, name: "ollama", exe: "/usr/bin/ollama", user: "ollama", uid: 961, unit: "ollama.service",
+         cmdline: "ollama serve", parents: ["systemd(1)"] },
+  peer: { scope: "internet", service: "https", host: "registry.ollama.ai", cc: "US", country: "United States",
+          asn: 13335, org: "Cloudflare, Inc." },
+}
+const line = (o) => JSON.stringify(o)
+
+test("parses control messages", () => {
+  const hello = M.parseControl(line({ type: "hello", prompts: [PROMPT, { id: "bad" }] }))
+  assert.equal(hello.type, "hello")
+  assert.equal(hello.prompts.length, 1)
+  const p = M.parseControl(line({ type: "prompt", prompt: PROMPT })).prompt
+  assert.deepEqual(plain([p.id, p.daddr, p.dport, p.proto, p.app.exe, p.app.uid, p.peer.org]),
+                   ["p7", "104.18.32.47", 443, "tcp", "/usr/bin/ollama", 961, "Cloudflare, Inc."])
+  assert.equal(M.appTitle(p), "ollama")
+  assert.equal(M.secondsLeft(p, NOW + 10), 20)
+  assert.equal(M.secondsLeft(p, NOW + 99), 0)
+  assert.deepEqual(plain(M.parseControl(line({ type: "prompt-closed", id: "p7", action: "deny", how: "user" }))),
+                   { type: "prompt-closed", id: "p7", action: "deny", how: "user" })
+  assert.equal(M.parseControl(line({ type: "prompt-closed", id: "x" })), null)
+  assert.equal(M.parseControl(line({ type: "error", error: "x".repeat(500) })).error.length, 200)
+})
+
+test("rejects bad control lines and prompts", () => {
+  for (const bad of ["", "{", "[]", "null", line({ type: "nope" }), line({ type: "prompt" }),
+                     line({ type: "prompt", prompt: { ...PROMPT, id: "p7; rm -rf" } }),
+                     line({ type: "prompt", prompt: { ...PROMPT, daddr: "<b>1.2.3.4</b>" } }),
+                     "x".repeat(M.MAX_LINE + 1), 42, undefined]) {
+    assert.equal(M.parseControl(bad), null, String(bad).slice(0, 40))
+  }
+})
+
+test("prompt text is plain, bounded and free of control characters", () => {
+  const evil = { ...PROMPT, app: { ...PROMPT.app, cmdline: "<img src=https://x.invalid/t>\u0007" + "a".repeat(2000),
+                                    name: "<b>x</b>" },
+                 peer: { ...PROMPT.peer, host: "<script>.evil", org: "<i>org</i>" } }
+  const p = M.parseControl(line({ type: "prompt", prompt: evil })).prompt
+  assert.ok(p.app.cmdline.length <= 600)
+  assert.ok(!p.app.cmdline.includes("\u0007"))
+  assert.equal(p.peer.host, "")                          // not a host name: dropped
+  assert.equal(p.app.name, "<b>x</b>")                   // kept as text – the QML shows it as PlainText
+})
+
+test("prompt list and verdict lines", () => {
+  const p = M.promptInfo(PROMPT)
+  let list = M.addPrompt([], p)
+  list = M.addPrompt(list, p)
+  assert.equal(list.length, 1)
+  assert.equal(M.removePrompt(list, "p7").length, 0)
+  assert.equal(M.verdictLine("p7", "allow", "forever", "destination"),
+               '{"type":"verdict","id":"p7","action":"allow","scope":"forever","target":"destination"}\n')
+  assert.equal(M.verdictLine("p7", "allow", "forever", "galaxy"), null)
+  assert.equal(M.verdictLine("p7\n", "allow", "once", "port"), null)
+  assert.equal(M.verdictLine("p7", "maybe", "once", "port"), null)
+})
+
+test("the bar connects only when the daemon asks", () => {
+  const fw = (o) => M.parseState(raw({ firewall: { mode: "enforce", default_action: "ask", active: true, ...o } }))
+  assert.equal(M.firewallAsks(fw({})), true)
+  assert.equal(M.firewallAsks(fw({ mode: "shadow" })), false)
+  assert.equal(M.firewallAsks(fw({ default_action: "deny" })), false)
+  assert.equal(M.firewallAsks(fw({ active: false })), false)
+  assert.equal(M.firewallAsks(M.parseState(raw())), false)
+  assert.equal(M.parseState(raw({ firewall: { mode: "evil" } })).firewall, null)
+})
