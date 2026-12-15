@@ -221,7 +221,7 @@ Item {
         Row {
           spacing: Style.space(10)
           Label {
-            text: "SSGUARD"
+            text: "SSGUARD PRO"
             font.pixelSize: Style.font.display
             font.bold: true
             font.letterSpacing: 5

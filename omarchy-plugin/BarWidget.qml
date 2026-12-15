@@ -4,13 +4,13 @@ import qs.Commons as Commons
 import qs.Ui
 import "Model.js" as Model
 
-// SSGuard bar widget: a shield that reflects the network threat status, and a
+// SSGuard Pro bar widget: a shield that reflects the network threat status, and a
 // HUD card with stats, a threat meter, the riskiest sockets and recent events.
-// Data comes from the SSGuard daemon's state.json; every string in it may come
+// Data comes from the SSGuard Pro daemon's state.json; every string in it may come
 // from an intruder (process names, reasons), so all text here is PlainText.
 BarWidget {
   id: root
-  moduleName: "snax2.ssguard"
+  moduleName: "snax2.ssguard-pro"
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 
@@ -48,8 +48,8 @@ BarWidget {
     popupOpen = false
     let payload = JSON.stringify(request && typeof request === "object" ? request : {})
     let api = root.bar ? root.bar.shell : null
-    if (api && typeof api.summon === "function" && api.summon("snax2.ssguard", payload)) return
-    Util.execArgv(["omarchy-shell", "shell", "summon", "snax2.ssguard", payload])
+    if (api && typeof api.summon === "function" && api.summon("snax2.ssguard-pro", payload)) return
+    Util.execArgv(["omarchy-shell", "shell", "summon", "snax2.ssguard-pro", payload])
   }
 
   // ───────────────────────── look ─────────────────────────

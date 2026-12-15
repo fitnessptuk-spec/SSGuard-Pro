@@ -107,7 +107,7 @@ def _name(obj) -> str:
 
 
 def geo_fields(city_rec, asn_rec) -> dict:
-    """The few fields SSGuard shows, from DB-IP city / ASN records."""
+    """The few fields SSGuard Pro shows, from DB-IP city / ASN records."""
     out = {}
     if isinstance(city_rec, dict):
         country = city_rec.get("country") or {}
@@ -273,7 +273,7 @@ class Intel:
         self.rdns_on = bool(getattr(cfg, "reverse_dns", True))
         self.pkg_on = bool(getattr(cfg, "packages", True))
         self._lock = threading.Lock()
-        self._pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="ssguard-intel") if background else None
+        self._pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="ssguard-pro-intel") if background else None
         self._pending: set = set()
         self._hosts = _Lru(4096)          # ip -> (host, ts)
         self._geo = _Lru(4096)            # ip -> dict

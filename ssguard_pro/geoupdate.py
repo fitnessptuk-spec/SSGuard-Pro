@@ -1,10 +1,10 @@
 """Download the free DB-IP Lite databases (city + ASN) for offline lookups.
 
-    ssguard --update-geo            (the ssguard-geo-update.timer runs it monthly)
+    ssguard-pro --update-geo            (the ssguard-pro-geo-update.timer runs it monthly)
 
 The databases are published at the start of each month under
 https://download.db-ip.com/free/ – licensed CC BY 4.0, "IP Geolocation by
-DB-IP" (https://db-ip.com). This is the only network request SSGuard makes
+DB-IP" (https://db-ip.com). This is the only network request SSGuard Pro makes
 on its own, and it sends nothing about this machine: the URL is the same for
 everyone.
 
@@ -44,7 +44,7 @@ def _months(now=None):
 
 
 def _download(url: str, dest: Path, max_bytes: int) -> None:
-    req = urllib.request.Request(url, headers={"User-Agent": f"SSGuard/{__version__}"})
+    req = urllib.request.Request(url, headers={"User-Agent": f"SSGuard-Pro/{__version__}"})
     with urllib.request.urlopen(req, timeout=60) as resp, open(dest, "wb") as out:
         total = 0
         while True:

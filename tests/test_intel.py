@@ -7,12 +7,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from ssguard import intel as I  # noqa: E402
-from ssguard.classify import assess  # noqa: E402
-from ssguard.config import Config  # noqa: E402
-from ssguard.mmdb import METADATA_MARKER, MmdbError, Reader  # noqa: E402
-from ssguard.snapshot import Process, Socket  # noqa: E402
-from ssguard.watcher import bump, build_view, enrich_rows, public_row  # noqa: E402
+from ssguard_pro import intel as I  # noqa: E402
+from ssguard_pro.classify import assess  # noqa: E402
+from ssguard_pro.config import Config  # noqa: E402
+from ssguard_pro.mmdb import METADATA_MARKER, MmdbError, Reader  # noqa: E402
+from ssguard_pro.snapshot import Process, Socket  # noqa: E402
+from ssguard_pro.watcher import bump, build_view, enrich_rows, public_row  # noqa: E402
 
 
 # ───────────── a tiny MaxMind DB writer (just enough for the tests) ─────────────
@@ -232,7 +232,7 @@ class EnrichTest(unittest.TestCase):
 
 class NotifyTextTest(unittest.TestCase):
     def test_context_and_program_lines(self):
-        from ssguard.alerts import context_line, program_line
+        from ssguard_pro.alerts import context_line, program_line
         self.assertEqual(context_line({"cc": "DE", "city": "Frankfurt", "asn": 60729, "org": "X", "host": "h.example"}),
                          "DE · Frankfurt · AS60729 X · h.example")
         self.assertEqual(context_line({}), "")

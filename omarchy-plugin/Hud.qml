@@ -19,7 +19,7 @@ Column {
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
-  // header: radar · SSGUARD · status chip
+  // header: radar · SSGUARD PRO · status chip
   Item {
     width: parent.width
     height: Math.max(brand.implicitHeight, chip.height)
@@ -38,7 +38,7 @@ Column {
       Column {
         anchors.verticalCenter: parent.verticalCenter
         Label {
-          text: "SSGUARD"
+          text: "SSGUARD PRO"
           font.pixelSize: Style.font.title
           font.bold: true
           font.letterSpacing: 3
@@ -355,7 +355,7 @@ Column {
       bordered: true
       onClicked: {
         hud.host.popupOpen = false
-        hud.host.bar.run("setsid uwsm-app -- xdg-terminal-exec --app-id=org.omarchy.terminal --title=SSGuard -e ssguard")
+        hud.host.bar.run("setsid uwsm-app -- xdg-terminal-exec --app-id=org.omarchy.terminal --title=SSGuard-Pro -e ssguard-pro")
       }
     }
     Button {

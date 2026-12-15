@@ -1,4 +1,4 @@
-"""Events emitted by SSGuard.
+"""Events emitted by SSGuard Pro.
 
 Event kinds:
   NEW            – a new connection (info, or an alert when score >= threshold)

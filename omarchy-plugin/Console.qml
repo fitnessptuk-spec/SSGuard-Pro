@@ -4,8 +4,8 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 
-// The SSGuard console: a full-screen overlay with every socket, summoned with
-// SUPER + CTRL + G (`omarchy-shell shell toggle snax2.ssguard`) or from the
+// The SSGuard Pro console: a full-screen overlay with every socket, summoned with
+// SUPER + CTRL + G (`omarchy-shell shell toggle snax2.ssguard-pro`) or from the
 // bar widget's HUD. The content lives in ConsoleView.qml; this is the window,
 // the scrim and the keyboard.
 Item {
@@ -32,7 +32,7 @@ Item {
   function dismiss() {
     root.opened = false
     if (root.shell && typeof root.shell.hide === "function")
-      root.shell.hide((root.manifest && root.manifest.id) || "snax2.ssguard")
+      root.shell.hide((root.manifest && root.manifest.id) || "snax2.ssguard-pro")
   }
 
   function toggle() {
@@ -43,7 +43,7 @@ Item {
   OverlayWindow {
     id: panel
     shown: root.opened
-    WlrLayershell.namespace: "snax2-ssguard"
+    WlrLayershell.namespace: "snax2-ssguard-pro"
 
     Rectangle {
       anchors.fill: parent

@@ -1,11 +1,11 @@
 # ─────────────────────────────────────────────────────────────────
-#  SSGuard – example configuration
+#  SSGuard Pro – example configuration
 #
 #  Copy to:
-#    ~/.config/ssguard/ssguard.conf   (per user)
-#    /etc/ssguard/ssguard.conf        (system-wide, for the service)
-#  Search order: ./ssguard.conf → ~/.config/… → /etc/…
-#  root (sudo / service) reads ONLY /etc/ssguard/ssguard.conf, and the file
+#    ~/.config/ssguard-pro/ssguard-pro.conf   (per user)
+#    /etc/ssguard-pro/ssguard-pro.conf        (system-wide, for the service)
+#  Search order: ./ssguard-pro.conf → ~/.config/… → /etc/…
+#  root (sudo / service) reads ONLY /etc/ssguard-pro/ssguard-pro.conf, and the file
 #  must be owned by root and not writable by others (chmod 644).
 # ─────────────────────────────────────────────────────────────────
 
@@ -16,11 +16,11 @@ interval = 2
 # scale: 1-2 INFO, 3-5 WARNING, 6+ CRITICAL
 alert_threshold = 3
 # JSON state file for widgets (e.g. the Omarchy bar); empty = disabled
-# default: /run/ssguard/state.json (root) or $XDG_RUNTIME_DIR/ssguard/state.json
+# default: /run/ssguard-pro/state.json (root) or $XDG_RUNTIME_DIR/ssguard-pro/state.json
 #state_file =
 # group allowed to read the state file (mode 0640); empty = owner only (0600)
-# default: ssguard (root) or empty
-#state_group = ssguard
+# default: ssguard-pro (root) or empty
+#state_group = ssguard-pro
 
 [whitelist]
 # local ports of services YOU run (no "inbound from the Internet" alert)
@@ -36,10 +36,10 @@ processes = firefox, chromium, sshd, systemd-resolve, NetworkManager
 paranoid = off
 
 [baseline]
-# baseline of normal traffic – collected with `ssguard --learn`
+# baseline of normal traffic – collected with `ssguard-pro --learn`
 # known patterns don't raise the network score (process red flags always apply)
 enabled = on
-# default: /var/lib/ssguard/baseline.json (root) or ~/.local/state/ssguard/baseline.json
+# default: /var/lib/ssguard-pro/baseline.json (root) or ~/.local/state/ssguard-pro/baseline.json
 #file =
 
 [intel]
@@ -47,10 +47,10 @@ enabled = on
 # every lookup happens on this machine
 #
 # country / city / network owner (ASN) from the free DB-IP Lite databases,
-# downloaded with `sudo ssguard --update-geo` (the service installer sets up a
+# downloaded with `sudo ssguard-pro --update-geo` (the service installer sets up a
 # monthly timer). IP Geolocation by DB-IP (https://db-ip.com), CC BY 4.0
 geo = on
-# default: /var/lib/ssguard/geo (root) or ~/.local/state/ssguard/geo
+# default: /var/lib/ssguard-pro/geo (root) or ~/.local/state/ssguard-pro/geo
 #geo_dir =
 # host names of remote addresses (reverse DNS through your normal resolver).
 # Note: whoever runs the DNS for an address can see that it was looked up.
@@ -68,7 +68,7 @@ notify_threshold = 4
 # minimum gap between notifications about the same source (seconds)
 notify_cooldown = 120
 # JSONL log of all events (empty = disabled)
-# default: /var/log/ssguard/events.jsonl (root) or ~/.local/state/ssguard/events.jsonl
+# default: /var/log/ssguard-pro/events.jsonl (root) or ~/.local/state/ssguard-pro/events.jsonl
 #log_file =
 # rotation: past this size (MB) the log moves to .1, .2 …; this many old files are kept
 log_max_mb = 10

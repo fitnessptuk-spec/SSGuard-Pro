@@ -1,6 +1,6 @@
 """Baseline of "normal" traffic (learning mode).
 
-For a while (e.g. a day) `ssguard --learn` records signatures of sockets
+For a while (e.g. a day) `ssguard-pro --learn` records signatures of sockets
 without process red flags: "process | direction | protocol | service port".
 Afterwards that known behaviour no longer raises the network part of the
 score – what remains are alerts about NEW things. Process red flags (/tmp,
@@ -33,7 +33,7 @@ class Baseline:
             sigs = data.get("signatures", []) if isinstance(data, dict) else []
             self.sigs = {s for s in sigs if isinstance(s, str) and len(s) < 300}
         except (OSError, ValueError) as e:
-            print(f"[!] SSGuard: cannot read baseline {self.path}: {e}", file=sys.stderr)
+            print(f"[!] SSGuard Pro: cannot read baseline {self.path}: {e}", file=sys.stderr)
 
     def add(self, sig: str) -> None:
         if sig not in self.sigs and len(self.sigs) < MAX_SIGS:
@@ -60,4 +60,4 @@ class Baseline:
             self._last_save = time.monotonic()
         except OSError as e:
             self._last_save = time.monotonic()   # don't retry every cycle
-            print(f"[!] SSGuard: cannot save baseline {self.path}: {e}", file=sys.stderr)
+            print(f"[!] SSGuard Pro: cannot save baseline {self.path}: {e}", file=sys.stderr)

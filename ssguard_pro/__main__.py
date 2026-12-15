@@ -1,4 +1,4 @@
-"""Lets you run SSGuard with: python3 -m ssguard"""
+"""Lets you run SSGuard Pro with: python3 -m ssguard_pro"""
 import sys
 
 from .cli import main

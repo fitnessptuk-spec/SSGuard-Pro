@@ -1,6 +1,6 @@
 [Unit]
-Description=SSGuard – network connection monitor with intrusion detection (live ss -tunap)
-Documentation=file:///usr/local/lib/ssguard/README.md
+Description=SSGuard Pro – network connection monitor with intrusion detection (live ss -tunap)
+Documentation=file:///usr/local/lib/ssguard-pro/README.md
 After=network-online.target
 Wants=network-online.target
 
@@ -8,28 +8,28 @@ Wants=network-online.target
 Type=simple
 # stream mode = one line per event in the journal
 # for the first day after installing, add --learn to build a baseline of normal traffic
-ExecStart=/usr/local/bin/ssguard --mode stream --interval 2
+ExecStart=/usr/local/bin/ssguard-pro --mode stream --interval 2
 Restart=on-failure
 RestartSec=5
 Nice=5
 
 # directories created and managed by systemd
-#   /run/ssguard/state.json        – state for widgets, 0640 root:ssguard
-#                                    (only members of the ssguard group can read it)
-#   /var/lib/ssguard/baseline.json – learning-mode baseline
-#   /var/log/ssguard/events.jsonl  – event log
-RuntimeDirectory=ssguard
+#   /run/ssguard-pro/state.json        – state for widgets, 0640 root:ssguard-pro
+#                                    (only members of the ssguard-pro group can read it)
+#   /var/lib/ssguard-pro/baseline.json – learning-mode baseline
+#   /var/log/ssguard-pro/events.jsonl  – event log
+RuntimeDirectory=ssguard-pro
 RuntimeDirectoryMode=0755
-# membership lets SSGuard hand state.json to the ssguard group without CAP_CHOWN;
-# install.sh creates the group (groupadd --system ssguard)
-SupplementaryGroups=ssguard
-StateDirectory=ssguard
+# membership lets SSGuard Pro hand state.json to the ssguard-pro group without CAP_CHOWN;
+# install.sh creates the group (groupadd --system ssguard-pro)
+SupplementaryGroups=ssguard-pro
+StateDirectory=ssguard-pro
 StateDirectoryMode=0700
-LogsDirectory=ssguard
+LogsDirectory=ssguard-pro
 LogsDirectoryMode=0750
 
 # ---- hardening ----
-# root, but only with the capabilities SSGuard actually needs:
+# root, but only with the capabilities SSGuard Pro actually needs:
 #   CAP_SYS_PTRACE, CAP_DAC_READ_SEARCH – other users' processes (ss -p, /proc/<pid>/exe)
 #   CAP_SETUID, CAP_SETGID              – notifications sent as the logged-in user
 CapabilityBoundingSet=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH CAP_SETUID CAP_SETGID
@@ -41,7 +41,7 @@ ProtectKernelLogs=yes
 ProtectControlGroups=yes
 ProtectClock=yes
 ProtectHostname=yes
-# AF_INET/AF_INET6 only for the hook (e.g. curl to a webhook); SSGuard itself uses netlink + unix
+# AF_INET/AF_INET6 only for the hook (e.g. curl to a webhook); SSGuard Pro itself uses netlink + unix
 RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
 RestrictNamespaces=yes
 RestrictRealtime=yes

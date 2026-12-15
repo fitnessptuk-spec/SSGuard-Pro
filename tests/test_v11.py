@@ -1,4 +1,4 @@
-"""Tests for the SSGuard 1.1 fixes: python3 -m unittest discover -s tests"""
+"""Tests for the SSGuard Pro 1.1 fixes: python3 -m unittest discover -s tests"""
 import io
 import json
 import os
@@ -10,14 +10,14 @@ from contextlib import redirect_stderr
 from pathlib import Path
 from unittest import mock
 
-from ssguard import classify, config
-from ssguard.alerts import Alerter
-from ssguard.baseline import Baseline
-from ssguard.classify import assess, process_trusted, signature
-from ssguard.config import Config, unsafe_for_root
-from ssguard.events import Event
-from ssguard.snapshot import Process, Socket, parse_ss_output
-from ssguard.watcher import Watcher, build_view, sort_rows
+from ssguard_pro import classify, config
+from ssguard_pro.alerts import Alerter
+from ssguard_pro.baseline import Baseline
+from ssguard_pro.classify import assess, process_trusted, signature
+from ssguard_pro.config import Config, unsafe_for_root
+from ssguard_pro.events import Event
+from ssguard_pro.snapshot import Process, Socket, parse_ss_output
+from ssguard_pro.watcher import Watcher, build_view, sort_rows
 
 
 def _cfg(**kw):
@@ -44,7 +44,7 @@ class RootConfigTests(unittest.TestCase):
     def test_root_ignores_cwd_and_xdg(self):
         with mock.patch.object(os, "geteuid", return_value=0):
             cands = config._candidates(None)
-        self.assertEqual(cands, [Path("/etc/ssguard/ssguard.conf")])
+        self.assertEqual(cands, [Path("/etc/ssguard-pro/ssguard-pro.conf")])
 
     def test_user_still_has_cwd_and_xdg(self):
         with mock.patch.object(os, "geteuid", return_value=1000):
@@ -72,9 +72,9 @@ class RootConfigTests(unittest.TestCase):
     def test_root_defaults_go_to_system_dirs(self):
         with mock.patch.object(os, "geteuid", return_value=0):
             cfg = Config()
-        self.assertEqual(cfg.log_file, "/var/log/ssguard/events.jsonl")
-        self.assertEqual(cfg.state_file, "/run/ssguard/state.json")
-        self.assertEqual(cfg.baseline_file, "/var/lib/ssguard/baseline.json")
+        self.assertEqual(cfg.log_file, "/var/log/ssguard-pro/events.jsonl")
+        self.assertEqual(cfg.state_file, "/run/ssguard-pro/state.json")
+        self.assertEqual(cfg.baseline_file, "/var/lib/ssguard-pro/baseline.json")
 
     def test_root_refuses_user_owned_hook(self):
         if os.geteuid() == 0:
@@ -86,7 +86,7 @@ class RootConfigTests(unittest.TestCase):
             al = Alerter(_cfg(hook=str(hook)))
             with mock.patch.object(os, "geteuid", return_value=0), \
                     redirect_stderr(io.StringIO()), \
-                    mock.patch("ssguard.alerts.subprocess.Popen") as popen:
+                    mock.patch("ssguard_pro.alerts.subprocess.Popen") as popen:
                 al._hook(_ev())
             popen.assert_not_called()
 
@@ -106,8 +106,8 @@ class NotifyTests(unittest.TestCase):
 
     def test_markup_escaped_and_option_terminator(self):
         al = Alerter(_cfg(notify_threshold=1))
-        with mock.patch("ssguard.alerts.subprocess.Popen") as popen, \
-                mock.patch("ssguard.alerts.desktop_sessions", return_value=[(None, None, None)]):
+        with mock.patch("ssguard_pro.alerts.subprocess.Popen") as popen, \
+                mock.patch("ssguard_pro.alerts.desktop_sessions", return_value=[(None, None, None)]):
             al._notify(_ev(process='<img src="http://x/t">(66)'))
         cmd = popen.call_args[0][0]
         self.assertIn("--", cmd)
@@ -118,8 +118,8 @@ class NotifyTests(unittest.TestCase):
     def test_root_notifies_sudo_user_session(self):
         with mock.patch.object(os, "geteuid", return_value=0), \
                 mock.patch.dict(os.environ, {"SUDO_UID": str(os.getuid() or 1000)}), \
-                mock.patch("ssguard.alerts.Path.exists", return_value=True):
-            from ssguard.alerts import desktop_sessions
+                mock.patch("ssguard_pro.alerts.Path.exists", return_value=True):
+            from ssguard_pro.alerts import desktop_sessions
             sessions = desktop_sessions()
         self.assertEqual(len(sessions), 1)
         self.assertTrue(sessions[0][2].startswith("unix:path=/run/user/"))
@@ -332,13 +332,13 @@ class StateFileTests(unittest.TestCase):
 
     def test_state_missing_group_falls_back_to_owner_only(self):
         with tempfile.TemporaryDirectory() as d:
-            path, err = self._write(d, "ssguard-no-such-group-xyz")
+            path, err = self._write(d, "ssguard-pro-no-such-group-xyz")
             self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
             self.assertEqual(err.count("does not exist"), 1)
 
     def test_state_group_default(self):
         with mock.patch.object(os, "geteuid", return_value=0):
-            self.assertEqual(Config().state_group, "ssguard")
+            self.assertEqual(Config().state_group, "ssguard-pro")
         with mock.patch.object(os, "geteuid", return_value=1000):
             self.assertEqual(Config().state_group, "")
 

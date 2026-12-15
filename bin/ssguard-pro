@@ -1,0 +1,23 @@
+#!/usr/bin/env python3
+"""SSGuard Pro launcher – works from the repository and after a system install."""
+import sys
+from pathlib import Path
+
+_HERE = Path(__file__).resolve().parent.parent
+for _p in (_HERE,
+           Path("/usr/local/lib/ssguard-pro"),
+           Path.home() / ".local/lib/ssguard-pro"):
+    if (_p / "ssguard_pro" / "__init__.py").is_file():
+        sys.path.insert(0, str(_p))
+        break
+else:
+    sys.stderr.write(
+        "ssguard-pro: package 'ssguard_pro' not found\n"
+        "  - run it from the repository: python3 -m ssguard_pro\n"
+        "  - or install it:  sudo ./install.sh  (system) / ./install.sh --user\n")
+    sys.exit(1)
+
+from ssguard_pro.cli import main  # noqa: E402
+
+if __name__ == "__main__":
+    sys.exit(main())

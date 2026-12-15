@@ -1,15 +1,15 @@
-"""SSGuard unit tests: python3 -m unittest discover -s tests"""
+"""SSGuard Pro unit tests: python3 -m unittest discover -s tests"""
 import tempfile
 import time
 import unittest
 from ipaddress import ip_network
 from pathlib import Path
 
-from ssguard.classify import assess, classify_direction
-from ssguard.config import Config, load_config
-from ssguard.events import Event
-from ssguard.snapshot import Process, Socket, parse_ss_output
-from ssguard.watcher import IGNORED_STATES, Watcher, build_view
+from ssguard_pro.classify import assess, classify_direction
+from ssguard_pro.config import Config, load_config
+from ssguard_pro.events import Event
+from ssguard_pro.snapshot import Process, Socket, parse_ss_output
+from ssguard_pro.watcher import IGNORED_STATES, Watcher, build_view
 
 SAMPLE_TEXT = """\
 tcp   ESTAB   0      0      192.168.1.20:22   45.148.10.12:4444  users:(("sshd",pid=812,fd=3))
@@ -184,7 +184,7 @@ class DiffTests(unittest.TestCase):
 class ConfigTests(unittest.TestCase):
     def test_load_config(self):
         with tempfile.TemporaryDirectory() as d:
-            p = Path(d) / "ssguard.conf"
+            p = Path(d) / "ssguard-pro.conf"
             p.write_text(
                 "[watch]\ninterval = 1\nalert_threshold = 2\n\n"
                 "[whitelist]\nports = 22, 2049\nremote_cidrs = 10.0.0.0/8\n"

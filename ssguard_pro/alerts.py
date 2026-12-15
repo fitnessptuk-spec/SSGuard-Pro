@@ -101,7 +101,7 @@ class Alerter:
                     src.replace(path.with_name(f"{path.name}.{i + 1}"))
             path.replace(path.with_name(f"{path.name}.1"))
         except OSError as e:
-            print(f"[!] SSGuard: log rotation failed: {e}", file=sys.stderr)
+            print(f"[!] SSGuard Pro: log rotation failed: {e}", file=sys.stderr)
 
     def _log(self, ev) -> None:
         if not self.log_file or self._log_broken:
@@ -119,7 +119,7 @@ class Alerter:
                     self._fh = path.open("a", encoding="utf-8")
             except OSError as e:
                 self._log_broken = True
-                print(f"[!] SSGuard: cannot write log {self.log_file}: {e}", file=sys.stderr)
+                print(f"[!] SSGuard Pro: cannot write log {self.log_file}: {e}", file=sys.stderr)
                 return
         try:
             self._fh.write(json.dumps(ev.to_dict(), ensure_ascii=False) + "\n")
@@ -144,7 +144,7 @@ class Alerter:
     def _notify(self, ev) -> None:
         if not self._should_notify(ev):
             return
-        title = "🚨 SSGuard: possible intruder!" if ev.level == "CRITICAL" else "⚠️ SSGuard: alert"
+        title = "🚨 SSGuard Pro: possible intruder!" if ev.level == "CRITICAL" else "⚠️ SSGuard Pro: alert"
         body = f"{ev.process}\n{ev.raddr}:{ev.rport} → {ev.laddr}:{ev.lport}"
         where = context_line(ev.peer_info)
         if where:
@@ -158,7 +158,7 @@ class Alerter:
         # interpret markup, so escape everything
         body = html.escape(body, quote=False)
         urgency = "critical" if ev.level == "CRITICAL" else "normal"
-        cmd = ["notify-send", "-a", "SSGuard", "-u", urgency, "-i", "dialog-warning",
+        cmd = ["notify-send", "-a", "SSGuard Pro", "-u", urgency, "-i", "dialog-warning",
                "--", title, body]
         for uid, gid, bus in desktop_sessions():
             kwargs = {}
@@ -181,12 +181,12 @@ class Alerter:
         self._hook_checked = True
         path = Path(self.cfg.hook).expanduser()
         if not path.is_file():
-            print(f"[!] SSGuard: hook {path} does not exist – skipping", file=sys.stderr)
+            print(f"[!] SSGuard Pro: hook {path} does not exist – skipping", file=sys.stderr)
             return False
         if os.geteuid() == 0:
             why = unsafe_for_root(path)
             if why:
-                print(f"[!] SSGuard: hook {path} disabled – {why}", file=sys.stderr)
+                print(f"[!] SSGuard Pro: hook {path} disabled – {why}", file=sys.stderr)
                 return False
         self._hook_ok = True
         return True

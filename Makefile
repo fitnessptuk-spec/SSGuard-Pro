@@ -1,6 +1,6 @@
 .PHONY: install user-install service plugin plugin-remove test lint clean
 
-PLUGIN_ID := snax2.ssguard
+PLUGIN_ID := snax2.ssguard-pro
 PLUGIN_DIR := $(HOME)/.config/omarchy/plugins/$(PLUGIN_ID)
 
 # system-wide install (asks for sudo)

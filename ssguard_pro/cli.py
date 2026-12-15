@@ -1,4 +1,4 @@
-"""SSGuard command-line interface."""
+"""SSGuard Pro command-line interface."""
 from __future__ import annotations
 
 import argparse
@@ -18,27 +18,27 @@ from .watcher import Watcher, build_view, enrich_rows, public_row
 
 EXAMPLES = """\
 examples:
-  sudo ssguard                          full monitoring (processes of all users)
-  ssguard -i 1                          refresh every second
-  ssguard --once                        a single snapshot (like ss -tunap, but readable)
-  ssguard --json                        a single snapshot as JSON (for scripts)
-  ssguard --mode stream                 events line by line (for journald/systemd)
-  sudo ssguard -t 1 --paranoid          sensitive mode: also alert on LAN traffic
-  sudo ssguard --whitelist-port 22,2049 no inbound alerts for ports 22 and 2049
-  sudo ssguard --learn                  learning mode: record normal traffic (e.g. for a day)
-  sudo ssguard --update-geo             download the offline IP location databases (DB-IP Lite)
+  sudo ssguard-pro                          full monitoring (processes of all users)
+  ssguard-pro -i 1                          refresh every second
+  ssguard-pro --once                        a single snapshot (like ss -tunap, but readable)
+  ssguard-pro --json                        a single snapshot as JSON (for scripts)
+  ssguard-pro --mode stream                 events line by line (for journald/systemd)
+  sudo ssguard-pro -t 1 --paranoid          sensitive mode: also alert on LAN traffic
+  sudo ssguard-pro --whitelist-port 22,2049 no inbound alerts for ports 22 and 2049
+  sudo ssguard-pro --learn                  learning mode: record normal traffic (e.g. for a day)
+  sudo ssguard-pro --update-geo             download the offline IP location databases (DB-IP Lite)
 """
 
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        prog="ssguard",
-        description=("SSGuard – a live network connection monitor (ss -tunap in real "
+        prog="ssguard-pro",
+        description=("SSGuard Pro – a live network connection monitor (ss -tunap in real "
                      "time) with intrusion detection."),
         epilog=EXAMPLES,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    p.add_argument("--version", action="version", version=f"SSGuard {__version__}")
+    p.add_argument("--version", action="version", version=f"SSGuard Pro {__version__}")
     p.add_argument("-i", "--interval", type=float,
                    help="polling interval in seconds (default 2)")
     p.add_argument("-m", "--mode", choices=["live", "stream"],
@@ -103,7 +103,7 @@ def _apply_overrides(cfg, args) -> None:
             try:
                 cfg.whitelist_cidrs.append(ipaddress.ip_network(c, strict=False))
             except ValueError:
-                print(f"[!] SSGuard: skipping invalid CIDR network: {c}", file=sys.stderr)
+                print(f"[!] SSGuard Pro: skipping invalid CIDR network: {c}", file=sys.stderr)
 
 
 def cmd_snapshot(cfg, color: bool, as_json: bool) -> int:

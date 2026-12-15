@@ -1,6 +1,6 @@
 .pragma library
 
-// Pure logic for the SSGuard bar widget: reading and validating the daemon's
+// Pure logic for the SSGuard Pro bar widget: reading and validating the daemon's
 // state.json (schema 1, see the project README) and deriving the status.
 //
 // Everything in state.json is untrusted: process names and reasons come from
@@ -176,7 +176,7 @@ function event(e) {
 }
 
 // Parse the raw file text. Returns null for anything that is not a
-// schema-1 SSGuard state (missing file, partial write, garbage, too big).
+// schema-1 SSGuard Pro state (missing file, partial write, garbage, too big).
 function parseState(raw) {
   if (typeof raw !== "string" || raw.length === 0 || raw.length > MAX_BYTES) return null
   var d

@@ -46,7 +46,7 @@ class UI:
         lines = []
         stamp = time.strftime("%a, %d %b %Y %H:%M:%S")
         title = (
-            f"SSGUARD ▏ {stamp} ▏ sockets: {stats['conns']} "
+            f"SSGUARD PRO ▏ {stamp} ▏ sockets: {stats['conns']} "
             f"▏ listeners: {stats['listeners']} ▏ inbound: {stats['inbound']} "
             f"▏ alerts this session: {stats['alerts']}"
         )

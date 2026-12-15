@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
-  "id": "snax2.ssguard",
-  "name": "SSGuard",
-  "version": "1.3.0",
+  "id": "snax2.ssguard-pro",
+  "name": "SSGuard Pro",
+  "version": "0.1.0",
   "author": "SnaX",
-  "description": "Live network intrusion monitor: a shield on the bar, a threat HUD and a full-screen console, fed by the SSGuard daemon",
+  "description": "Live network intrusion monitor: a shield on the bar, a threat HUD and a full-screen console, fed by the SSGuard Pro daemon",
   "kinds": [
     "bar-widget",
     "overlay"
@@ -14,8 +14,8 @@
     "overlay": "omarchy-plugin/Console.qml"
   },
   "barWidget": {
-    "displayName": "SSGuard",
-    "description": "Network threat status from the SSGuard daemon",
+    "displayName": "SSGuard Pro",
+    "description": "Network threat status from the SSGuard Pro daemon",
     "category": "System",
     "allowMultiple": false,
     "defaultSection": "right"

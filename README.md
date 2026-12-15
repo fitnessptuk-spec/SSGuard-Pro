@@ -1,11 +1,16 @@
-# SSGuard 🔭 — a live connection monitor with intrusion detection
+# SSGuard Pro 🔭 — a live connection monitor with intrusion detection
 
-**`ss -tunap`, but live.** Every few seconds SSGuard snapshots the TCP/UDP socket table,
+> **SSGuard Pro** grows out of [SSGuard](https://github.com/fitnessptuk-spec/SSGuard) towards an
+> interactive application firewall: new outbound connections are held until a rule or
+> you allow or block them. Work in progress – see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+> Today it still behaves like SSGuard (monitoring only).
+
+**`ss -tunap`, but live.** Every few seconds SSGuard Pro snapshots the TCP/UDP socket table,
 detects **new connections and new listening ports**, scores the risk with rules
 (Internet, suspicious ports, processes running from `/tmp`, deleted binaries) and **alerts**:
 coloured terminal, desktop notifications, a JSONL log and, optionally, your own script.
 
-![SSGuard network console on Omarchy](docs/screenshots/console.png)
+![SSGuard Pro network console on Omarchy](docs/screenshots/console.png)
 
 <p align="center"><sub>The full-screen network console (<code>Super + Ctrl + G</code> on Omarchy)</sub></p>
 
@@ -16,12 +21,12 @@ coloured terminal, desktop notifications, a JSONL log and, optionally, your own 
   </tr>
   <tr>
     <td align="center"><sub>The HUD from the shield on the Omarchy bar</sub></td>
-    <td align="center"><sub>The live view in any terminal (<code>ssguard</code>)</sub></td>
+    <td align="center"><sub>The live view in any terminal (<code>ssguard-pro</code>)</sub></td>
   </tr>
 </table>
 
 ```text
-SSGUARD ▏ Mon, 02 Nov 2026 16:03:22 ▏ sockets: 42 ▏ listeners: 14 ▏ inbound: 1 ▏ alerts this session: 2
+SSGUARD PRO ▏ Mon, 02 Nov 2026 16:03:22 ▏ sockets: 42 ▏ listeners: 14 ▏ inbound: 1 ▏ alerts this session: 2
 ────────────────────────────────────────────────────────────────────────────────
 PRO  LOCAL                 REMOTE                DIR        PROCESS                LEVEL        REASONS
 tcp  127.0.0.1:8099        127.0.0.1:43520       inbound    xmrig(12)              CRITICAL     process running from a temp…
@@ -44,7 +49,7 @@ RECENT EVENTS
 - 🔔 **Alerts**: terminal bell, `notify-send`, JSONL log, external hook (stdin = JSON)
 - ✅ **Whitelists**: ports, processes, CIDR networks — process red flags always get
   through (a trusted process running from `/tmp` still alerts)
-- 🎓 **Learning mode** (`--learn`): SSGuard records your machine's normal traffic and
+- 🎓 **Learning mode** (`--learn`): SSGuard Pro records your machine's normal traffic and
   afterwards alerts mostly about **what's new** — far fewer false positives
 - 🔎 **Context for every connection**, all looked up on your machine: country, city and
   network owner (offline DB-IP Lite databases), reverse DNS, port service name; the
@@ -52,7 +57,7 @@ RECENT EVENTS
   (a program that belongs to no package is a classic red flag)
 - 📊 **Score breakdown**: every point has a reason, an explanation and advice on what to
   check
-- 🧾 **JSON state file** (`/run/ssguard/state.json`) for widgets, e.g. the Omarchy bar
+- 🧾 **JSON state file** (`/run/ssguard-pro/state.json`) for widgets, e.g. the Omarchy bar
 - 📄 **Modes**: `live` (screen), `stream` (event lines — perfect for journald/systemd),
   `--once` (single snapshot), `--json` (machine-readable snapshot)
 - 🧩 **Zero dependencies** — pure Python 3 (stdlib) + `ss` from iproute2
@@ -74,14 +79,14 @@ On [Omarchy](https://omarchy.org) this repository is also a shell plugin:
 Install the plugin and the daemon:
 
 ```bash
-omarchy plugin add https://github.com/fitnessptuk-spec/SSGuard.git --enable   # the widget, on the bar
-cd ~/.config/omarchy/plugins/snax2.ssguard && make service           # the daemon (asks for sudo)
+omarchy plugin add https://github.com/fitnessptuk-spec/SSGuard-Pro.git --enable   # the widget, on the bar
+cd ~/.config/omarchy/plugins/snax2.ssguard-pro && make service           # the daemon (asks for sudo)
 ```
 
 Then add the hotkey to `~/.config/hypr/bindings.lua`:
 
 ```lua
-o.bind("SUPER + CTRL + G", "SSGuard console", { panel = "snax2.ssguard" })
+o.bind("SUPER + CTRL + G", "SSGuard Pro console", { panel = "snax2.ssguard-pro" })
 ```
 
 Details: [omarchy-plugin/README.md](omarchy-plugin/README.md).
@@ -96,22 +101,22 @@ Details: [omarchy-plugin/README.md](omarchy-plugin/README.md).
 ## Quick start (from the repository)
 
 ```bash
-./bin/ssguard                # live view (without root: only your processes)
-sudo ./bin/ssguard           # full monitoring – the recommended way to run it
+./bin/ssguard-pro                # live view (without root: only your processes)
+sudo ./bin/ssguard-pro           # full monitoring – the recommended way to run it
 ```
 
 or:
 
 ```bash
-python3 -m ssguard
-sudo python3 -m ssguard -i 1          # refresh every second
+python3 -m ssguard_pro
+sudo python3 -m ssguard_pro -i 1          # refresh every second
 ```
 
 ## Installation
 
 ```bash
-make install          # system-wide: /usr/local/bin/ssguard + /etc/ssguard/ssguard.conf
-make user-install     # just for you: ~/.local/bin/ssguard
+make install          # system-wide: /usr/local/bin/ssguard-pro + /etc/ssguard-pro/ssguard-pro.conf
+make user-install     # just for you: ~/.local/bin/ssguard-pro
 make service          # as above + a systemd service (monitoring in the background)
 make test             # unit tests
 ```
@@ -121,7 +126,7 @@ Manually: `sudo ./install.sh [--user] [--service]`, uninstall: `sudo ./install.s
 Upgrades are safe to interrupt: the new package is copied beside the installed one,
 compiled as a check, then swapped in with one atomic exchange (`renameat2`
 `RENAME_EXCHANGE`), so a complete package is in place at every moment. The replaced
-version stays in `/usr/local/lib/ssguard/ssguard.prev`, and if the service does not
+version stays in `/usr/local/lib/ssguard-pro/ssguard_pro.prev`, and if the service does not
 come back up with the new code, the installer exchanges the previous version back the
 same way and restarts it. Where the exchange is not available (old kernel, or a file
 system without it), the installer stops and leaves the installed version untouched.
@@ -129,14 +134,14 @@ system without it), the installer stops and leaves the installed version untouch
 The **systemd service** writes events to the journal (`stream` mode). It runs as root,
 but hardened: only the capabilities it needs (`CAP_SYS_PTRACE`,
 `CAP_DAC_READ_SEARCH`, `CAP_SETUID/GID`) and a read-only file system apart from its
-own directories (`/run/ssguard`, `/var/lib/ssguard`, `/var/log/ssguard`):
+own directories (`/run/ssguard-pro`, `/var/lib/ssguard-pro`, `/var/log/ssguard-pro`):
 
 ```bash
-journalctl -u ssguard -f        # follow live
-systemctl status ssguard
+journalctl -u ssguard-pro -f        # follow live
+systemctl status ssguard-pro
 ```
 
-## How SSGuard scores threats
+## How SSGuard Pro scores threats
 
 | Situation | Points |
 |---|---|
@@ -177,7 +182,7 @@ also give a full path, e.g. `/usr/lib/firefox/firefox`).
     --no-baseline         ignore the baseline
     --baseline-file FILE  baseline file
     --state-file FILE / --no-state  JSON state file for widgets
--c, --config FILE         INI file (otherwise: ./ → ~/.config/ssguard/ → /etc/ssguard/)
+-c, --config FILE         INI file (otherwise: ./ → ~/.config/ssguard-pro/ → /etc/ssguard-pro/)
     --log-file FILE / --no-log      JSONL event log
     --no-notify / --no-color        disable notifications / colours
 ```
@@ -185,25 +190,25 @@ also give a full path, e.g. `/usr/lib/firefox/firefox`).
 Examples:
 
 ```bash
-sudo ssguard -i 1 -t 2                       # sensitive: alert from 2 points
-sudo ssguard --whitelist-port 22,2049,5432   # my services, no alerts
-ssguard --once                               # a nicer ss -tunap
-ssguard --json | jq '.[] | select(.score>2)' # filter risky sockets in scripts
+sudo ssguard-pro -i 1 -t 2                       # sensitive: alert from 2 points
+sudo ssguard-pro --whitelist-port 22,2049,5432   # my services, no alerts
+ssguard-pro --once                               # a nicer ss -tunap
+ssguard-pro --json | jq '.[] | select(.score>2)' # filter risky sockets in scripts
 ```
 
 ## Configuration (INI)
 
-Copy `config/ssguard.conf.example` to `~/.config/ssguard/ssguard.conf`
-or `/etc/ssguard/ssguard.conf` and adjust the sections `[watch]`, `[whitelist]`,
+Copy `config/ssguard-pro.conf.example` to `~/.config/ssguard-pro/ssguard-pro.conf`
+or `/etc/ssguard-pro/ssguard-pro.conf` and adjust the sections `[watch]`, `[whitelist]`,
 `[rules]`, `[baseline]`, `[alerts]`. Everything is explained by comments in the file.
 
 ## Learning mode (baseline)
 
 Every machine has its own "normal" traffic: the browser to 443, a messenger to 5222,
-your own listening services. Instead of whitelisting all of it by hand, let SSGuard learn:
+your own listening services. Instead of whitelisting all of it by hand, let SSGuard Pro learn:
 
 ```bash
-sudo ssguard --learn            # leave it running for a few hours – ideally a day of normal use
+sudo ssguard-pro --learn            # leave it running for a few hours – ideally a day of normal use
 ```
 
 It records the pattern **process | direction | protocol | service port** (no remote
@@ -212,7 +217,7 @@ flags or without a known process are never recorded. Afterwards known patterns
 (marked `≈`) don't raise the score, and a known listener that comes back after a service
 restart isn't reported as "new". What remains are alerts about things never seen before.
 
-Baseline: `/var/lib/ssguard/baseline.json` (root) or `~/.local/state/ssguard/baseline.json`.
+Baseline: `/var/lib/ssguard-pro/baseline.json` (root) or `~/.local/state/ssguard-pro/baseline.json`.
 To start over, delete the file. To ignore it once: `--no-baseline`.
 
 ## Context: location, network owner, program
@@ -228,8 +233,8 @@ config):
 
 Locations come from the free **DB-IP Lite** databases, kept on disk so your connections
 are never sent to a lookup service. `make service` installs a monthly timer
-(`ssguard-geo-update.timer`) and starts the first download (~65 MB); by hand:
-`sudo ssguard --update-geo`. Without the databases everything else still works.
+(`ssguard-pro-geo-update.timer`) and starts the first download (~65 MB); by hand:
+`sudo ssguard-pro --update-geo`. Without the databases everything else still works.
 
 > IP geolocation by [DB-IP](https://db-ip.com), licensed
 > [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
@@ -239,26 +244,26 @@ see that it was looked up. Turn it off with `reverse_dns = off`.
 
 ## State file for widgets
 
-While running, SSGuard writes `state.json` (atomically) every cycle: stats, the worst
+While running, SSGuard Pro writes `state.json` (atomically) every cycle: stats, the worst
 level, up to 500 sockets (riskiest first) and the 20 most recent events. The service writes to
-`/run/ssguard/state.json`; a regular user writes to
-`$XDG_RUNTIME_DIR/ssguard/state.json`. Bar widgets read this file.
+`/run/ssguard-pro/state.json`; a regular user writes to
+`$XDG_RUNTIME_DIR/ssguard-pro/state.json`. Bar widgets read this file.
 
 The file describes every process and connection on the machine (command lines of
 flagged processes included, with secrets redacted), so it is never world-readable. The
-service writes it as `0640 root:ssguard`; only members of the `ssguard` group can read
+service writes it as `0640 root:ssguard-pro`; only members of the `ssguard-pro` group can read
 it. `install.sh --service` creates the group and adds the user who ran `sudo` to it
-(log out and back in once). Add someone else with `sudo gpasswd -a <user> ssguard`.
+(log out and back in once). Add someone else with `sudo gpasswd -a <user> ssguard-pro`.
 Without the group the file falls back to `0600`. The group is set by `state_group` in
-`[watch]`; an `ssguard` you run yourself writes `0600` to your own runtime folder.
+`[watch]`; an `ssguard-pro` you run yourself writes `0600` to your own runtime folder.
 
 > Text fields (e.g. the process name) come from the programs being watched, i.e.
 > potentially from an intruder — display them as plain text, never as HTML/markup.
 
 ## Log and hook
 
-Every event goes to a JSONL log (default `~/.local/state/ssguard/events.jsonl`,
-as root `/var/log/ssguard/events.jsonl`). The log is rotated past `log_max_mb`
+Every event goes to a JSONL log (default `~/.local/state/ssguard-pro/events.jsonl`,
+as root `/var/log/ssguard-pro/events.jsonl`). The log is rotated past `log_max_mb`
 (default 10 MB), keeping `log_keep` old files:
 
 ```json
@@ -274,13 +279,13 @@ event JSON on stdin, e.g. to forward it to Telegram or a log server:
 ```bash
 #!/usr/bin/env bash
 read -r event
-echo "$event" | jq -r '.reasons[]' | curl -s -d "text=SSGuard: $event" https://your-webhook/…
+echo "$event" | jq -r '.reasons[]' | curl -s -d "text=SSGuard Pro: $event" https://your-webhook/…
 ```
 
-As root (sudo or the service) SSGuard reads **only** `/etc/ssguard/ssguard.conf`, and
+As root (sudo or the service) SSGuard Pro reads **only** `/etc/ssguard-pro/ssguard-pro.conf`, and
 that file and the hook must be owned by root and not writable by others. Otherwise
-anyone who can write to the directory you ran `sudo ssguard` in could plant an
-`ssguard.conf` with a hook that runs as root.
+anyone who can write to the directory you ran `sudo ssguard-pro` in could plant an
+`ssguard-pro.conf` with a hook that runs as root.
 
 ## FAQ
 
@@ -302,17 +307,17 @@ really gone from disk or the process runs from `memfd:`.
 
 **How many resources does it use?** One `ss` call per interval (≈ a few ms) — under 1% CPU.
 
-**My `ss` has no `--json` option?** No problem — SSGuard parses the plain-text output
+**My `ss` has no `--json` option?** No problem — SSGuard Pro parses the plain-text output
 and works with every iproute2 version.
 
 ## Project layout
 
 ```
-ssguard/         modules: snapshot (parsing ss), classify (rules), watcher (loop,
+ssguard_pro/     modules: snapshot (parsing ss), classify (rules), watcher (loop,
                  state.json), intel (context), mmdb (offline IP database reader),
                  geoupdate (DB-IP download), baseline (learning mode), events,
                  alerts (notify/log/hook), ui (live/stream), cli, config
-bin/ssguard      launcher (repository + system install)
+bin/ssguard-pro      launcher (repository + system install)
 config/          example configuration
 packaging/       systemd units (the service, the monthly geo database update)
 tests/           unit tests (Python: python3 -m unittest discover -s tests,

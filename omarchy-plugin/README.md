@@ -1,8 +1,8 @@
-# SSGuard for Omarchy
+# SSGuard Pro for Omarchy
 
 A shield on the bar that shows your machine's network threat status, a HUD card with
 live stats, and a full-screen network console. All of it reads the state that the
-SSGuard daemon writes. The plugin never looks at the network itself.
+SSGuard Pro daemon writes. The plugin never looks at the network itself.
 
 ## The shield
 
@@ -18,7 +18,7 @@ On a vertical bar (left or right) the count sits under the shield instead of bes
 
 **Left click** opens the HUD (closing it marks the alerts as seen), **right click**
 marks the alerts as seen without opening it. The HUD's **Console** button opens the
-console, and **Live view** opens `ssguard` in a terminal.
+console, and **Live view** opens `ssguard-pro` in a terminal.
 
 ## The console — `Super + Ctrl + G`
 
@@ -55,37 +55,37 @@ The repository root is the plugin folder (it holds `manifest.json`), so Omarchy 
 install it straight from git:
 
 ```bash
-omarchy plugin add https://github.com/fitnessptuk-spec/SSGuard.git --enable
-cd ~/.config/omarchy/plugins/snax2.ssguard
+omarchy plugin add https://github.com/fitnessptuk-spec/SSGuard-Pro.git --enable
+cd ~/.config/omarchy/plugins/snax2.ssguard-pro
 make service        # the daemon, as a systemd service (asks for sudo)
 ```
 
 From a checkout instead: `make service && make plugin`. `make plugin` copies the
-manifest and this folder to `~/.config/omarchy/plugins/snax2.ssguard` and puts the
+manifest and this folder to `~/.config/omarchy/plugins/snax2.ssguard-pro` and puts the
 widget on the bar. Omarchy won't load a plugin folder that is a symlink, so the plugin
 is always copied. `make plugin-remove` takes it off again.
 
 The hotkey goes in `~/.config/hypr/bindings.lua`:
 
 ```lua
-o.bind("SUPER + CTRL + G", "SSGuard console", { panel = "snax2.ssguard" })
+o.bind("SUPER + CTRL + G", "SSGuard Pro console", { panel = "snax2.ssguard-pro" })
 ```
 
-Without a binding the console opens with `omarchy-shell shell toggle snax2.ssguard`, or
+Without a binding the console opens with `omarchy-shell shell toggle snax2.ssguard-pro`, or
 with the HUD's Console button.
 
-To update: `omarchy plugin update snax2.ssguard`, then run `make service` again in the
+To update: `omarchy plugin update snax2.ssguard-pro`, then run `make service` again in the
 plugin folder so the daemon is updated too.
 
 ## Where the data comes from
 
 Locations and network owners come from the daemon's offline DB-IP Lite databases
-(`sudo ssguard --update-geo`, refreshed monthly by the service): IP geolocation by
+(`sudo ssguard-pro --update-geo`, refreshed monthly by the service): IP geolocation by
 [DB-IP](https://db-ip.com), CC BY 4.0. The plugin itself makes no network requests.
 
-The plugin watches `/run/ssguard/state.json` (the root service) and
-`$XDG_RUNTIME_DIR/ssguard/state.json` (an `ssguard` you run yourself), and shows
-whichever is newer. The service's file is readable only by the `ssguard` group, so
+The plugin watches `/run/ssguard-pro/state.json` (the root service) and
+`$XDG_RUNTIME_DIR/ssguard-pro/state.json` (an `ssguard-pro` you run yourself), and shows
+whichever is newer. The service's file is readable only by the `ssguard-pro` group, so
 your user must be in it (`install.sh --service` adds you; log in again afterwards). A file that stops updating counts as offline after
 `max(15 s, 6 × interval)`.
 

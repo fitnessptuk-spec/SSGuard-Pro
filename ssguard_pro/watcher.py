@@ -268,7 +268,7 @@ class Watcher:
     def _warn_state_once(self, msg) -> None:
         if not self._state_warned:
             self._state_warned = True
-            print(f"[!] SSGuard: {msg}", file=sys.stderr)
+            print(f"[!] SSGuard Pro: {msg}", file=sys.stderr)
 
     def _write_state(self, rows) -> None:
         """Write state.json atomically: 0640 root:<state_group>, else 0600.
@@ -305,7 +305,7 @@ class Watcher:
             os.replace(tmp, path)
         except OSError as e:
             self._state_broken = True
-            print(f"[!] SSGuard: cannot write state {path}: {e}", file=sys.stderr)
+            print(f"[!] SSGuard Pro: cannot write state {path}: {e}", file=sys.stderr)
 
     def _render(self, rows) -> None:
         stats = self._stats(rows)
@@ -326,7 +326,7 @@ class Watcher:
         try:
             socks = run_snapshot()
         except Exception as e:
-            print(f"[!] SSGuard: {e}", file=sys.stderr)
+            print(f"[!] SSGuard Pro: {e}", file=sys.stderr)
             return 1
 
         rows, conn_map, listener_map, _, _ = build_view(socks, cfg)
@@ -340,7 +340,7 @@ class Watcher:
             sys.stdout.write("\x1b[?1049h\x1b[?25l")
             sys.stdout.flush()
         else:
-            print(f"SSGuard {__version__} ▏ mode: stream ▏ interval: {cfg.interval:g}s "
+            print(f"SSGuard Pro {__version__} ▏ mode: stream ▏ interval: {cfg.interval:g}s "
                   f"▏ log: {self.alerter.log_file or 'off'}")
             if not self.is_root:
                 print("ℹ  hint: run with sudo to see other users' processes")

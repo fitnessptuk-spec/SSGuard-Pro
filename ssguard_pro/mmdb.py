@@ -3,7 +3,7 @@
 Used for the DB-IP Lite geolocation and ASN databases, so lookups never leave
 the machine. The file comes from the Internet and the daemon runs as root, so
 every offset is bounds-checked and decoding is limited in depth and size: a
-damaged or hostile file raises MmdbError, it never crashes or hangs SSGuard.
+damaged or hostile file raises MmdbError, it never crashes or hangs SSGuard Pro.
 
 Format: https://maxmind.github.io/MaxMind-DB/
 """

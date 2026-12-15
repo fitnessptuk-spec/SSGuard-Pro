@@ -1,5 +1,5 @@
 [Unit]
-Description=SSGuard – refresh the offline IP location databases (DB-IP Lite)
+Description=SSGuard Pro – refresh the offline IP location databases (DB-IP Lite)
 Documentation=https://db-ip.com/db/lite.php
 After=network-online.target
 Wants=network-online.target
@@ -7,9 +7,9 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 # downloads https://download.db-ip.com/free/dbip-{city,asn}-lite-<month>.mmdb.gz
-# into /var/lib/ssguard/geo; the running ssguard picks the new files up by itself
-ExecStart=/usr/local/bin/ssguard --update-geo
-StateDirectory=ssguard
+# into /var/lib/ssguard-pro/geo; the running ssguard-pro picks the new files up by itself
+ExecStart=/usr/local/bin/ssguard-pro --update-geo
+StateDirectory=ssguard-pro
 StateDirectoryMode=0700
 Nice=10
 IOSchedulingClass=idle

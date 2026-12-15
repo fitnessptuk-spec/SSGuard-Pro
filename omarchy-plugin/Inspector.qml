@@ -5,7 +5,7 @@ import qs.Commons
 import qs.Commons as Commons
 import "Model.js" as Model
 
-// Everything SSGuard knows about one socket or event, in four columns:
+// Everything SSGuard Pro knows about one socket or event, in four columns:
 //   score · process · the other end · why (each point explained, and what
 //   to check). Used by the console for the selected row or event.
 //

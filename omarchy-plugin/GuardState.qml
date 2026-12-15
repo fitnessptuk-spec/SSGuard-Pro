@@ -3,10 +3,10 @@ import Quickshell
 import qs.Commons
 import "Model.js" as Model
 
-// Reads the SSGuard daemon's state for the bar widget and the console.
+// Reads the SSGuard Pro daemon's state for the bar widget and the console.
 //
-// The root service writes /run/ssguard/state.json, an ssguard you run yourself
-// writes to $XDG_RUNTIME_DIR/ssguard/state.json; whichever is fresher wins.
+// The root service writes /run/ssguard-pro/state.json, an ssguard-pro you run yourself
+// writes to $XDG_RUNTIME_DIR/ssguard-pro/state.json; whichever is fresher wins.
 // The result is validated by Model.parseState, but its strings are still
 // untrusted and must only be shown as plain text.
 Item {
@@ -21,10 +21,10 @@ Item {
 
   readonly property string runtimeDir: Quickshell.env("XDG_RUNTIME_DIR") || ""
 
-  WatchedFile { id: serviceFile; path: gs.fixture !== "" ? gs.fixture : "/run/ssguard/state.json" }
+  WatchedFile { id: serviceFile; path: gs.fixture !== "" ? gs.fixture : "/run/ssguard-pro/state.json" }
   WatchedFile {
     id: userFile
-    path: gs.fixture === "" && gs.runtimeDir !== "" ? gs.runtimeDir + "/ssguard/state.json" : ""
+    path: gs.fixture === "" && gs.runtimeDir !== "" ? gs.runtimeDir + "/ssguard-pro/state.json" : ""
   }
 
   readonly property var guard: Model.pickFreshest(Model.parseState(serviceFile.text),

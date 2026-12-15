@@ -2,7 +2,7 @@ import QtQuick
 import qs.Commons
 import qs.Commons as Commons
 
-// Plugin text: always PlainText, because much of what SSGuard shows (process
+// Plugin text: always PlainText, because much of what SSGuard Pro shows (process
 // names, reasons) comes from the programs being watched.
 Text {
   textFormat: Text.PlainText

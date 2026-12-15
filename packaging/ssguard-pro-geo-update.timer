@@ -1,5 +1,5 @@
 [Unit]
-Description=SSGuard – monthly refresh of the offline IP location databases
+Description=SSGuard Pro – monthly refresh of the offline IP location databases
 
 [Timer]
 # DB-IP publishes the new month's databases during the first days of the month
