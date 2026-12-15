@@ -8,6 +8,7 @@ import shutil
 import signal
 import sys
 import time
+from collections import deque
 from pathlib import Path
 
 from . import __version__
@@ -22,7 +23,7 @@ from .ui import UI, firewall_line
 _SCOPE_TEXT = {"once": "this connection", "session": "until restart", "forever": "always"}
 
 
-def decision_event(d, enforcing: bool, ask_timeout: float = 30):
+def decision_event(d, enforcing: bool, ask_timeout: float = 60):
     """(event kind, reason) for a firewall decision."""
     scope = _SCOPE_TEXT.get(d.scope, d.scope)
     if d.action in ("allow", "ask"):
@@ -106,6 +107,7 @@ def sort_rows(rows) -> None:
 
 
 _INTERNAL = ("assess", "sock")
+MAX_ALERT_LOG = 50
 
 
 def public_row(r) -> dict:
@@ -176,6 +178,7 @@ class Watcher:
         self.alerter = Alerter(cfg, log_file)
         self.session_alerts = 0
         self.recent = []
+        self.alert_log = deque(maxlen=MAX_ALERT_LOG)   # the console's alert list
         self.ss_error = None
         self.prev_conns = {}
         self.prev_listens = {}
@@ -326,9 +329,25 @@ class Watcher:
             "stats": self._stats(rows),
             "worst_score": worst,
             "worst_level": level_for(worst),
-            "rows": [public_row(r) for r in rows[:500]],
+            "rows": [self._public_row(r) for r in rows[:500]],
             "recent": [ev.to_dict() for ev in self.recent[-20:]],
+            "alerts": [ev.to_dict() for ev in self.alert_log],
         }
+
+    def _public_row(self, r) -> dict:
+        """A row for state.json; outbound ones say what the firewall's rules decide for them."""
+        out = public_row(r)
+        if self.firewall is not None and r["dir"] == "out":
+            s = r["sock"]
+            p = s.processes[0] if s.processes else None
+            try:
+                out["fw"] = self.firewall.status_for(s.proto, s.raddr, s.rport,
+                                                     exe=p.exe if p else "",
+                                                     unit=(r.get("proc_info") or {}).get("unit", ""),
+                                                     uid=p.uid if p else None)
+            except Exception:                  # a status is a nicety; never lose the state for it
+                pass
+        return out
 
     def _state_gid(self):
         """Group allowed to read the state file, or None (owner only)."""
@@ -468,6 +487,7 @@ class Watcher:
                     self.alerter.emit(ev)
                     if ev.kind == "ALERT":
                         self.session_alerts += 1
+                        self.alert_log.append(ev)
                     if ev.kind in ("ALERT", "NEW_LISTEN", "CLOSED", "LISTEN_CLOSED",
                                    "WOULD_ASK", "WOULD_BLOCK", "BLOCKED", "ALLOWED"):
                         self.recent.append(ev)

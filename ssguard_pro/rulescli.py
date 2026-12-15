@@ -21,6 +21,7 @@ examples:
   sudo ssguard-pro rules add allow --exe /usr/bin/ollama --port 443 --proto tcp
   sudo ssguard-pro rules add deny --exe llama-server                 # resolved to its full path
   sudo ssguard-pro rules add deny --exe /usr/bin/curl --to 203.0.113.0/24 --for 2h
+  sudo ssguard-pro rules add allow --exe /usr/bin/ollama --host registry.ollama.ai --port 443
   sudo ssguard-pro rules add allow --unit systemd-timesyncd.service --port 123 --proto udp
   sudo ssguard-pro rules delete r-20261215-120000-ab12
   ssguard-pro rules test --exe /usr/bin/ollama --to 104.18.1.1 --port 443
@@ -50,6 +51,8 @@ def _parser() -> argparse.ArgumentParser:
 
     def dest_args(sp):
         sp.add_argument("--to", action="append", metavar="CIDR", help="destination address or network")
+        sp.add_argument("--host", action="append", metavar="NAME",
+                        help="destination host name, or *.example.com for every name under it")
         sp.add_argument("--port", action="append", metavar="PORT", help="port or range, e.g. 443 or 8000-8100")
         sp.add_argument("--proto", choices=["tcp", "udp"])
 
@@ -71,6 +74,7 @@ def _parser() -> argparse.ArgumentParser:
     t = sub.add_parser("test", help="which rule would decide a connection")
     app_args(t, required=False)
     t.add_argument("--to", required=True, metavar="IP")
+    t.add_argument("--host", action="append", metavar="NAME", help="the name(s) DNS gave for the address")
     t.add_argument("--port", required=True, type=int)
     t.add_argument("--proto", choices=["tcp", "udp"], default="tcp")
     return p
@@ -105,6 +109,8 @@ def _rule_from_args(args) -> dict:
     dest = {}
     if args.to:
         dest["cidr"] = args.to if len(args.to) > 1 else args.to[0]
+    if getattr(args, "host", None):
+        dest["host"] = args.host if len(args.host) > 1 else args.host[0]
     if args.port:
         ports = [int(p) if p.isdigit() else p for p in args.port]
         dest["port"] = ports if len(ports) > 1 else ports[0]
@@ -153,7 +159,8 @@ def cmd_list(directory, as_json) -> int:
 
 
 def cmd_add(directory, args) -> int:
-    if not (args.exe or args.unit or args.user or args.to or args.port or args.proto or args.everything):
+    if not (args.exe or args.unit or args.user or args.to or args.host or args.port or args.proto
+            or args.everything):
         raise RuleError("this rule has no condition, so it would match every connection – "
                         "add --exe/--unit/--user/--to/--port/--proto, or --everything if you mean it")
     rule = _rule_from_args(args)
@@ -171,7 +178,7 @@ def cmd_test(directory, args) -> int:
         uid = parse_rule({"id": "t", "action": "allow", "app": {"user": args.user}}).uid
     flow = SimpleNamespace(proto=args.proto, daddr=args.to, dport=args.port,
                            exe=resolve_exe(args.exe) if args.exe else "",
-                           unit=args.unit or "", uid=uid)
+                           unit=args.unit or "", uid=uid, names=tuple(args.host or ()))
     cfg = load_config(args.config)
     d = decide(rules, flow, cfg.firewall_default)
     who = flow.exe or flow.unit or (f"uid {uid}" if uid is not None else "an unknown program")

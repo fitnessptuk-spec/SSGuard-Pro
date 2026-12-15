@@ -13,6 +13,7 @@ var SCHEMA = 1
 var MAX_BYTES = 2 * 1024 * 1024
 var MAX_ROWS = 500
 var MAX_EVENTS = 20
+var MAX_ALERTS = 50
 var MAX_TEXT = 160
 
 var LEVEL_RANK = { "INFO": 0, "WARN": 1, "CRITICAL": 2 }
@@ -149,7 +150,22 @@ function row(r) {
     sig: text(r.sig, 120),
     breakdown: breakdown(r.breakdown),
     peerInfo: peerInfo(r.peer_info),
-    procInfo: procInfo(r.proc_info)
+    procInfo: procInfo(r.proc_info),
+    fw: fwStatus(r.fw)
+  }
+}
+
+// What the firewall's rules decide for an outbound connection (daemon 0.5+); null: unknown.
+var FW_ACTIONS = ["allow", "deny", "ask"]
+function fwStatus(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null
+  if (FW_ACTIONS.indexOf(raw.action) < 0) return null
+  return {
+    action: raw.action,
+    rule: typeof raw.rule === "string" && /^[A-Za-z0-9._:-]{1,80}$/.test(raw.rule) ? raw.rule : "",
+    describe: text(raw.describe, 300),
+    note: text(raw.note, 200),
+    names: nameList(raw.names, 3)
   }
 }
 
@@ -171,7 +187,8 @@ function event(e) {
     reasons: reasons,
     breakdown: breakdown(e.breakdown),
     peerInfo: peerInfo(e.peer_info),
-    procInfo: procInfo(e.proc_info)
+    procInfo: procInfo(e.proc_info),
+    fw: fwStatus(e.fw)
   }
 }
 
@@ -208,6 +225,9 @@ function parseState(raw) {
     geo: d.geo && typeof d.geo === "object" ? geoInfo(d.geo) : null,
     rows: Array.isArray(d.rows) ? d.rows.slice(0, MAX_ROWS).map(row) : [],
     recent: Array.isArray(d.recent) ? d.recent.slice(-MAX_EVENTS).map(event) : [],
+    // the alert list (daemon 0.5+); older daemons: the alerts among the recent events
+    alerts: Array.isArray(d.alerts) ? d.alerts.slice(-MAX_ALERTS).map(event)
+            : (Array.isArray(d.recent) ? d.recent.slice(-MAX_EVENTS).map(event).filter(function(e) { return e.kind === "ALERT" }) : []),
     firewall: firewallInfo(d.firewall)
   }
 }
@@ -240,7 +260,7 @@ function firewallAsks(state) {
 var MAX_LINE = 64 * 1024
 var MAX_PROMPTS = 50
 var PROMPT_SCOPES = ["once", "session", "forever"]
-var PROMPT_TARGETS = ["destination", "port", "anywhere"]
+var PROMPT_TARGETS = ["destination", "host", "port", "anywhere"]
 var CLOSE_HOW = ["user", "timeout", "rule", "no-client"]
 
 function ipText(v) {
@@ -260,13 +280,21 @@ function promptInfo(raw) {
     id: id,
     ts: num(p.ts, 0, 1e11, 0),
     expires: num(p.expires, 0, 1e11, 0),
-    timeout: num(p.timeout, 1, 3600, 30),
+    timeout: num(p.timeout, 1, 3600, 60),
+    held: p.held === true,
     proto: p.proto === "udp" ? "udp" : "tcp",
     daddr: daddr,
     dport: port(p.dport),
     app: app,
-    peer: peerInfo(p.peer)
+    peer: peerInfo(p.peer),
+    // what DNS answered for the address (daemon 0.5+): the name the program asked for first
+    names: nameList(p.names, 5)
   }
+}
+
+function nameList(raw, max) {
+  if (!Array.isArray(raw)) return []
+  return raw.slice(0, max).map(hostName).filter(function(n) { return n !== "" })
 }
 
 // One line from the control socket → a checked message, or null.
@@ -292,8 +320,108 @@ function parseControl(line) {
     return { type: "prompt-closed", id: m.id, action: m.action === "deny" ? "deny" : "allow",
              how: CLOSE_HOW.indexOf(m.how) >= 0 ? m.how : "rule" }
   }
+  if (m.type === "rules") {
+    var rules = Array.isArray(m.rules) ? m.rules.slice(0, MAX_RULES).map(ruleInfo).filter(function(r) { return r !== null }) : []
+    return { type: "rules", rules: rules, total: Math.round(num(m.total, 0, 1e7, rules.length)),
+             errors: Array.isArray(m.errors) ? m.errors.slice(0, 10).map(function(e) { return text(e, 200) }) : [] }
+  }
+  if (m.type === "rules-changed") return { type: "rules-changed" }
+  if (m.type === "rule-set") {
+    return { type: "rule-set", action: m.action === "deny" ? "deny" : "allow",
+             describe: text(m.describe, 300), replaced: Math.round(num(m.replaced, 0, 1e6, 0)) }
+  }
   if (m.type === "error") return { type: "error", error: text(m.error, 200) }
   return null
+}
+
+var MAX_RULES = 500
+var RULE_ID = /^[A-Za-z0-9._:@+-]{1,80}$/
+
+function ruleInfo(raw) {
+  var r = obj(raw)
+  if (typeof r.id !== "string" || !RULE_ID.test(r.id)) return null
+  if (r.action !== "allow" && r.action !== "deny") return null
+  return {
+    id: r.id,
+    action: r.action,
+    describe: text(r.describe, 300),
+    note: text(r.note, 200),
+    source: text(r.source, 80),
+    editable: r.editable === true,
+    until: num(r.until, 0, 1e11, 0),
+    expired: r.expired === true,
+    created: text(r.created, 40),
+    by: text(r.by, 40)
+  }
+}
+
+function listRulesLine() {
+  return JSON.stringify({ type: "list-rules" }) + "\n"
+}
+
+function deleteRuleLine(id) {
+  if (typeof id !== "string" || !RULE_ID.test(id)) return null
+  return JSON.stringify({ type: "delete-rule", id: id }) + "\n"
+}
+
+function flipRuleLine(rule) {
+  if (!rule || !RULE_ID.test(rule.id)) return null
+  return JSON.stringify({ type: "update-rule", id: rule.id, action: rule.action === "allow" ? "deny" : "allow" }) + "\n"
+}
+
+// The rules list through the console's text filter.
+function viewRules(rules, query) {
+  var words = String(query || "").toLowerCase().split(/\s+/).filter(function(w) { return w !== "" })
+  return (rules || []).filter(function(r) {
+    var hay = [r.id, r.action, r.action === "deny" ? "block blocked" : "allow allowed", r.describe, r.note,
+               r.source, r.by].join("\n").toLowerCase()
+    return words.every(function(w) { return hay.indexOf(w) >= 0 })
+  })
+}
+
+function holdLine(id) {
+  if (typeof id !== "string" || !/^p[0-9]{1,12}$/.test(id)) return null
+  return JSON.stringify({ type: "hold", id: id }) + "\n"
+}
+
+// The firewall can take a rule for this row/event: an outbound connection of a
+// known program (its file, else its systemd unit) to a plain IP address.
+function ruleApp(item) {
+  if (!item) return null
+  var dir = item.dir || item.direction
+  if (dir !== "out") return null
+  var pi = item.procInfo || {}
+  if (pi.exe && pi.exe.charAt(0) === "/" && !/[*?[\n]/.test(pi.exe) && !pi.deleted) return { exe: pi.exe }
+  if (pi.unit && /^[A-Za-z0-9@._:\\-]{1,256}$/.test(pi.unit)) return { unit: pi.unit }
+  return null
+}
+
+function canSetRule(state, item) {
+  var fw = state && state.firewall
+  if (!fw || !fw.active || ruleApp(item) === null) return false
+  return ipText(item.raddr) !== "" && item.rport > 0
+}
+
+// "allow" / "deny" this program → this address (target "destination") or anywhere.
+function setRuleLine(item, action, target) {
+  var app = ruleApp(item)
+  if (app === null || (action !== "allow" && action !== "deny")) return null
+  if (target !== "destination" && target !== "host" && target !== "anywhere") return null
+  var m = { type: "set-rule", action: action, app: app, target: target }
+  if (target === "host") {
+    var names = item.fw ? item.fw.names : []
+    if (!names || names.length === 0 || !(item.rport > 0)) return null
+    m.host = names[0]
+    m.port = item.rport
+    m.proto = item.proto === "udp" ? "udp" : "tcp"
+  } else if (target === "destination") {
+    var ip = ipText(item.raddr)
+    if (ip === "" || !(item.rport > 0)) return null
+    m.ip = ip
+    m.port = item.rport
+    m.proto = item.proto === "udp" ? "udp" : "tcp"
+  }
+  return JSON.stringify(m) + "\n"
 }
 
 function addPrompt(list, p) {
@@ -451,6 +579,16 @@ function viewRows(state, view, query, labels) {
   return state.rows.filter(function(r) { return inView(r, view) && matches(r, query, labels) })
 }
 
+// The alert list, newest first, through the same text filter as the table.
+function viewAlerts(state, query, labels) {
+  if (!state || !Array.isArray(state.alerts)) return []
+  return state.alerts.filter(function(e) {
+    return matches({ proc: e.process, proto: e.proto, dir: e.direction, laddr: e.laddr, lport: e.lport,
+                     raddr: e.raddr, rport: e.rport, reasons: e.reasons.join(" "), level: e.level,
+                     peerInfo: e.peerInfo, procInfo: e.procInfo }, query, labels)
+  }).reverse()
+}
+
 // How many rows each view holds (before the text filter), for the tab labels.
 function viewCounts(state) {
   var counts = {}
@@ -462,10 +600,11 @@ function viewCounts(state) {
   return counts
 }
 
-function nextView(view, delta) {
-  var i = VIEWS.indexOf(view)
+function nextView(view, delta, views) {
+  var list = Array.isArray(views) && views.length > 0 ? views : VIEWS
+  var i = list.indexOf(view)
   if (i < 0) i = 0
-  return VIEWS[(i + delta + VIEWS.length) % VIEWS.length]
+  return list[(i + delta + list.length) % list.length]
 }
 
 // Keep a selection index inside a list that may have shrunk.

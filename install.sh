@@ -196,9 +196,9 @@ retire_plain_ssguard() {
 
 # kernel modules the firewall needs; the service's sandbox cannot load modules itself
 load_firewall_modules() {
-  printf '%s\n' "# SSGuard Pro firewall" nfnetlink_queue nft_queue nft_socket \
+  printf '%s\n' "# SSGuard Pro firewall" nfnetlink_queue nft_queue nft_socket nfnetlink_log nft_log \
     | $SUDO tee /etc/modules-load.d/ssguard-pro.conf >/dev/null
-  $SUDO modprobe -a nfnetlink_queue nft_queue nft_socket 2>/dev/null \
+  $SUDO modprobe -a nfnetlink_queue nft_queue nft_socket nfnetlink_log nft_log 2>/dev/null \
     || echo "[!] could not load the firewall's kernel modules – [firewall] mode stays unavailable"
 }
 

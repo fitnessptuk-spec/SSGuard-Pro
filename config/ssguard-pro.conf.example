@@ -91,12 +91,16 @@ mode = off
 #   deny – blocks every program you have no rule for – test it in shadow mode first
 default_action = allow
 # ask: seconds a question waits, and what happens when nobody answers in time
-ask_timeout = 30
+ask_timeout = 60
 timeout_action = deny
 # ask, but no bar is connected (nobody logged in, plugin not installed)
 ask_fallback = allow
 # where the bar connects (0660 root:ssguard-pro); empty = no prompts
 #control_socket = /run/ssguard-pro/control.sock
+# learn host names from the DNS answers this machine receives (a passive copy, nothing
+# waits): rules may then say "host": "registry.ollama.ai", and prompts offer "this name".
+# DNS over TLS/HTTPS is not seen – a host rule then just does not match
+dns = yes
 # enforce only. off (default): if SSGuard Pro stops or cannot answer, traffic flows.
 # on: new connections are blocked until it is back (a clean stop still opens them)
 fail_closed = off

@@ -28,14 +28,17 @@ Column {
   // point of answering is usually not to be asked again
   property string target: "destination"
   property string scope: "forever"
+  // the name the program asked DNS for: a rule for it follows the host across addresses
+  readonly property string hostName: prompt && prompt.names.length > 0 ? prompt.names[0] : ""
   onPromptChanged: {
-    target = "destination"
+    target = prompt && prompt.names.length > 0 ? "host" : "destination"
     scope = "forever"
     nowSec = Date.now() / 1000
   }
 
   property real nowSec: Date.now() / 1000
   readonly property int remaining: Model.secondsLeft(prompt, nowSec)
+  readonly property bool held: prompt !== null && prompt.held
   Timer {
     interval: 1000
     repeat: true
@@ -82,7 +85,8 @@ Column {
         Label {
           width: parent.width
           text: card.prompt === null ? ""
-                : strings.t("prompt.to").arg(card.prompt.daddr + " : " + card.prompt.dport)
+                : strings.t("prompt.to").arg((card.hostName !== "" ? card.hostName + "  (" + card.prompt.daddr + ")" : card.prompt.daddr)
+                                             + " : " + card.prompt.dport)
                   + (card.peer && card.peer.scope ? " · " + strings.t("prompt.scope." + card.peer.scope) : "")
           color: card.dim
           font.pixelSize: Style.font.bodySmall
@@ -103,7 +107,8 @@ Column {
       Label {
         id: timeText
         anchors.centerIn: parent
-        text: strings.t("prompt.left").arg(Commons.I18n.formatNumber(card.remaining))
+        text: (card.held ? "\u{F03E4}  " + strings.t("prompt.held")       // md-pause
+                         : strings.t("prompt.left").arg(Commons.I18n.formatNumber(card.remaining)))
               + (card.link.prompts.length > 1
                  ? "  ·  " + strings.t("prompt.queue").arg(Commons.I18n.formatNumber(card.link.prompts.length))
                  : "")
@@ -124,8 +129,9 @@ Column {
     Rectangle {
       height: parent.height
       radius: parent.radius
-      color: card.tone
-      width: card.prompt ? parent.width * Math.min(1, card.remaining / Math.max(1, card.prompt.timeout)) : 0
+      color: card.held ? Util.alpha(card.tone, 0.45) : card.tone
+      width: !card.prompt ? 0 : card.held ? parent.width
+             : parent.width * Math.min(1, card.remaining / Math.max(1, card.prompt.timeout))
       Behavior on width { NumberAnimation { duration: Style.duration(240); easing.type: Easing.OutCubic } }
     }
   }
@@ -177,6 +183,7 @@ Column {
                              + (card.peer && card.peer.service ? "  (" + card.peer.service + ")" : "") : ""
         mono: true
       }
+      Field { label: strings.t("prompt.f.name"); value: card.prompt ? card.prompt.names.join(", ") : ""; lines: 2 }
       Field { label: strings.t("prompt.f.host"); value: card.peer ? card.peer.host : "" }
       Field { label: strings.t("prompt.f.place"); value: Model.place(card.peer) }
       Field { label: strings.t("prompt.f.network"); value: Model.network(card.peer) }
@@ -194,10 +201,11 @@ Column {
     enabled: card.scope !== "once"
     Behavior on opacity { NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
     Repeater {
-      model: ["destination", "port", "anywhere"]
+      model: card.hostName !== "" ? ["host", "destination", "port", "anywhere"] : ["destination", "port", "anywhere"]
       delegate: Choice {
         required property string modelData
         text: !card.prompt ? ""
+              : modelData === "host" ? strings.t("prompt.target.host").arg(card.hostName).arg(card.prompt.dport)
               : modelData === "destination" ? strings.t("prompt.target.destination").arg(card.prompt.daddr).arg(card.prompt.dport)
               : modelData === "port" ? strings.t("prompt.target.port").arg(card.prompt.dport)
               : strings.t("prompt.target.anywhere")
@@ -225,13 +233,28 @@ Column {
     width: parent.width
     height: buttons.implicitHeight
 
-    Label {
+    // not at the screen all the time: stop the countdown, answer later
+    Choice {
+      id: waitButton
       anchors.left: parent.left
+      anchors.verticalCenter: parent.verticalCenter
+      visible: !card.held
+      text: "\u{F03E4}  " + strings.t("prompt.wait")       // md-pause
+      tint: card.tone
+      big: true
+      onActivated: if (card.prompt) card.link.hold(card.prompt.id)
+    }
+    Label {
+      anchors.left: waitButton.visible ? waitButton.right : parent.left
+      anchors.leftMargin: waitButton.visible ? Style.space(8) : 0
       anchors.right: buttons.left
       anchors.rightMargin: Style.space(8)
       anchors.verticalCenter: parent.verticalCenter
-      text: card.link.connected || card.link.fixture !== "" ? "" : strings.t("prompt.disconnected")
-      color: Commons.Color.urgent
+      wrapMode: Text.Wrap
+      maximumLineCount: 3
+      text: !(card.link.connected || card.link.fixture !== "") ? strings.t("prompt.disconnected")
+            : card.held ? strings.t("prompt.heldHint") : ""
+      color: card.link.connected || card.link.fixture !== "" ? card.dim : Commons.Color.urgent
       font.pixelSize: Style.font.caption
     }
 

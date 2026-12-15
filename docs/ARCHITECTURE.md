@@ -79,20 +79,26 @@ daemon (and editable by hand):
 - No rule: `default_action` from the config (`allow` by default, so a headless boot is
   never blocked). `ask` holds the connection for a prompt; with no plugin connected
   `ask_fallback` (allow) decides, and an unanswered prompt gets `timeout_action` (deny).
-- Prompt timeout (default 30 s): `timeout_action`, `deny` by default, never saved as a rule.
+- Prompt timeout (default 60 s; "wait" in the card holds it up to 10 min): `timeout_action`, `deny` by default, never saved as a rule.
 
 **Host names.** Packets carry IPs. To show and match `registry.ollama.ai` instead of
-`104.18.x.x`, the daemon reads copies of DNS answers (`udp sport 53 log group 4243`,
-NFLOG: copies, never held) and keeps an IP → name map. DNS over TLS/HTTPS hides this;
-those flows fall back to the IP, ASN and country we already resolve offline.
+`104.18.x.x`, the daemon reads copies of DNS answers (an input chain with
+`udp sport 53 log group <queue>`, NFLOG: copies, never held) and keeps an IP → name map
+(`dns.py`). DNS over TLS/HTTPS hides this; those flows fall back to the IP, ASN and
+country we already resolve offline, and a host rule simply does not match them – it never
+widens what an address rule allows.
 
 ## Control channel: daemon ↔ plugin
 
 `/run/ssguard-pro/control.sock`, mode `0660 root:ssguard`, JSON lines.
 
-- daemon → client: `prompt` (flow, process context, geo/ASN, suggested scopes),
-  `prompt-closed` (answered elsewhere or timed out), `rule-changed`.
-- client → daemon: `verdict {prompt, action, scope, duration}`, `rule-delete {id}`.
+- daemon → client: `hello`, `prompt` (flow, process context, geo/ASN, DNS names,
+  targets), `prompt-closed` (answered elsewhere or timed out), `rule-set`,
+  `rules-changed`, `rules` (the answer to `list-rules`), `error`.
+- client → daemon: `verdict {id, action, scope, target}`, `hold {id}`,
+  `set-rule {action, app, target, ip|host, port, proto}`, `list-rules`,
+  `update-rule {id, action?, note?}`, `delete-rule {id}`. Update and delete touch only
+  `50-local.json` and the answers "until restart"; other rule files stay read-only.
 - The daemon logs the peer of every verdict (`SO_PEERCRED`: pid, uid).
 - state.json stays for the bar widget; prompts go only through the socket
   (Quickshell's `Socket` type).
@@ -133,7 +139,7 @@ confirmation the compositor draws) is an open question for a later phase.
      (TCP reset, ICMP admin-prohibited), so programs fail at once instead of timing out.
      An exact mark value, not a bit, so VPN marks never collide with it.
    - `shadow` evaluates the rules too: a dry run before `enforce`.
-   - `dest.host` is refused until phase 4 – a host rule that silently matched nothing
+   - `dest.host` was refused until phase 4 – a host rule that silently matched nothing
      would look like protection and be none.
    - The service's `ExecStopPost` runs `ssguard-pro --firewall-cleanup`: it deletes the
      table unless `fail_closed` is on and the service failed (`$SERVICE_RESULT`).
@@ -153,5 +159,23 @@ confirmation the compositor draws) is an open question for a later phase.
      never touch the watcher's caches from another thread.
    - The plugin connects only when state.json says the daemon asks, and validates every
      line (Model.parseControl) before anything reaches a PlainText label.
-4. **Names and management** – DNS answer map, rules list in the console (edit, delete).
+   After 0.4.0 (0.4.1): `ask_timeout` 60 s and a **wait** answer (`hold`: the prompt stays
+   open up to 10 min); `set-rule` from the console's inspector – allow/block a program →
+   this address or anywhere, replacing the local rule for exactly that program and
+   destination (an allow beside a deny of equal weight would lose to the deny); outbound
+   rows in state.json carry the rules' decision (`fw`); state.json keeps the last 50
+   alerts (`alerts`) for the console's alert list.
+4. **Names and management** – DNS answer map, rules list in the console (edit, delete). ✅
+   0.5.0. Decisions:
+   - NFLOG copies DNS answers (`udp sport 53`) into `dns.py`: a bounded parser (backward
+     compression pointers only, at most 64 records, names limited to host-name
+     characters) and a map of ≤ 50 000 addresses × 8 names, kept twice the TTL
+     (10 min – 1 day). The listener cannot hold traffic; if nftables refuses the log
+     rule the firewall starts without names and says so in state.json (`firewall.dns`).
+   - `dest.host`: an exact name or `*.example.com` (names under it, not itself); a name
+     counts as narrow as an address in precedence. With host rules about, a new
+     connection waits up to 50 ms for an answer still on its way.
+   - Prompts offer "this name" first when a name is known; the inspector too.
+   - The console's Rules tab lists every rule; yours can be flipped or deleted (twice).
+   - `ssguard-pro rules add|test --host`; `[firewall] dns = no` turns it off.
 5. **Hardening** – watchdog, verdict-source checks, fuzzing of the netlink parser.

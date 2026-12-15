@@ -143,6 +143,15 @@ Column {
                 font.pixelSize: Style.font.title
                 font.bold: true
                 elide: Text.ElideNone
+                // the alert count opens the alert list
+                MouseArea {
+                  anchors.fill: parent
+                  anchors.margins: -Style.space(4)
+                  enabled: stat.modelData.key === "alerts" && !hud.host.offline
+                  hoverEnabled: enabled
+                  cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                  onClicked: hud.host.openConsole({ view: "alerts" })
+                }
               }
               Label {
                 text: strings.t("stat." + stat.modelData.key).toUpperCase()

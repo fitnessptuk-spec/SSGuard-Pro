@@ -374,3 +374,82 @@ test("filter finds what the table shows, every word, in the reader's language", 
   // no labels given: the English words still work
   assert.equal(M.viewRows(s, "all", "outbound").length, 1)
 })
+
+// ───────────────────────── alerts, firewall status, set-rule, hold ─────────────────────────
+
+const OUT_ROW = { proto: "tcp", laddr: "10.0.0.2", lport: 5000, raddr: "142.250.1.1", rport: 443, dir: "out",
+                  proc: "curl(9)", score: 2, level: "INFO", reasons: "",
+                  proc_info: { exe: "/usr/bin/curl", unit: "app-foo.scope" },
+                  fw: { action: "deny", rule: "r-1", describe: "deny exe /usr/bin/curl → anywhere", note: "<b>x</b>" } }
+
+test("rows carry the firewall's decision; junk is dropped", () => {
+  const s = M.parseState(raw({ rows: [OUT_ROW, { ...OUT_ROW, fw: { action: "explode" } }, { ...OUT_ROW, fw: [] }],
+                               firewall: { mode: "enforce", default_action: "ask", active: true } }))
+  assert.deepEqual(plain(s.rows[0].fw), { action: "deny", rule: "r-1", describe: "deny exe /usr/bin/curl → anywhere", note: "<b>x</b>", names: [] })
+  assert.equal(s.rows[1].fw, null)
+  assert.equal(s.rows[2].fw, null)
+  assert.equal(M.fwStatus({ action: "allow", rule: "bad id; rm" }).rule, "")
+})
+
+test("the alert list: kept by the daemon, else the alerts among the recent events", () => {
+  const ev = (ts, kind, process) => ({ ts, kind, level: "CRITICAL", score: 7, proto: "tcp", direction: "out",
+                                       process, raddr: "1.2.3.4", rport: 4444, reasons: ["suspicious port"] })
+  const s = M.parseState(raw({ alerts: [ev(NOW - 50, "ALERT", "a(1)"), ev(NOW - 10, "ALERT", "b(2)")] }))
+  assert.deepEqual(plain(M.viewAlerts(s, "", null).map((e) => e.process)), ["b(2)", "a(1)"])
+  assert.deepEqual(plain(M.viewAlerts(s, "a(1) suspicious", null).map((e) => e.process)), ["a(1)"])
+  const old = M.parseState(raw({ recent: [ev(NOW - 5, "CLOSED", "c(3)"), ev(NOW - 3, "ALERT", "d(4)")] }))
+  assert.deepEqual(plain(old.alerts.map((e) => e.process)), ["d(4)"])
+  assert.equal(M.parseState(raw({ alerts: new Array(300).fill(ev(NOW, "ALERT", "x(1)")) })).alerts.length, 50)
+})
+
+test("set-rule lines: only an outbound connection of a known program to an IP", () => {
+  const fwState = M.parseState(raw({ rows: [OUT_ROW], firewall: { mode: "shadow", default_action: "allow", active: true } }))
+  const r = fwState.rows[0]
+  assert.equal(M.canSetRule(fwState, r), true)
+  assert.deepEqual(JSON.parse(M.setRuleLine(r, "allow", "destination")),
+                   { type: "set-rule", action: "allow", app: { exe: "/usr/bin/curl" }, target: "destination",
+                     ip: "142.250.1.1", port: 443, proto: "tcp" })
+  assert.deepEqual(JSON.parse(M.setRuleLine(r, "deny", "anywhere")),
+                   { type: "set-rule", action: "deny", app: { exe: "/usr/bin/curl" }, target: "anywhere" })
+  assert.equal(M.setRuleLine(r, "maybe", "anywhere"), null)
+  assert.equal(M.setRuleLine(r, "allow", "port"), null)
+  // a deleted file falls back to the unit; nothing known: no rule
+  assert.deepEqual(plain(M.ruleApp({ dir: "out", procInfo: { exe: "/tmp/x", deleted: true, unit: "app-foo.scope" } })), { unit: "app-foo.scope" })
+  assert.equal(M.ruleApp({ dir: "out", procInfo: { exe: "", unit: "" } }), null)
+  assert.equal(M.ruleApp({ dir: "listen", procInfo: { exe: "/usr/bin/x" } }), null)
+  assert.equal(M.ruleApp({ dir: "out", procInfo: { exe: "/usr/bin/*" } }), null)
+  assert.equal(M.canSetRule(M.parseState(raw({ rows: [OUT_ROW] })), r), false)          // no firewall
+  assert.equal(M.canSetRule(fwState, { ...r, raddr: "<b>" }), false)
+})
+
+test("hold lines and held prompts", () => {
+  assert.equal(M.holdLine("p7"), '{"type":"hold","id":"p7"}\n')
+  assert.equal(M.holdLine("p7\n"), null)
+  const p = M.parseControl(JSON.stringify({ type: "prompt", prompt: { ...PROMPT, held: true } })).prompt
+  assert.equal(p.held, true)
+  const rs = M.parseControl(JSON.stringify({ type: "rule-set", action: "deny", describe: "d", replaced: 1 }))
+  assert.deepEqual(plain(rs), { type: "rule-set", action: "deny", describe: "d", replaced: 1 })
+})
+
+test("phase 4: names, host target, rules list", () => {
+  const p = M.promptInfo({ type: "prompt", id: "p1", proto: "tcp", daddr: "1.2.3.4", dport: 443,
+                           names: ["registry.ollama.ai", "<b>x</b>", "edge.cdn.net"], app: {}, peer: {} })
+  assert.deepEqual(plain(p.names), ["registry.ollama.ai", "edge.cdn.net"])
+  const item = { dir: "out", proto: "tcp", raddr: "1.2.3.4", rport: 443, procInfo: { exe: "/usr/bin/ollama" },
+                 fw: M.fwStatus({ action: "ask", names: ["registry.ollama.ai"] }) }
+  const line = JSON.parse(M.setRuleLine(item, "allow", "host"))
+  assert.equal(line.host, "registry.ollama.ai")
+  assert.equal(line.port, 443)
+  assert.equal(M.setRuleLine({ ...item, fw: M.fwStatus({ action: "ask" }) }, "allow", "host"), null)
+  const r = M.parseControl(JSON.stringify({ type: "rules", total: 2, rules: [
+    { id: "a1", action: "deny", describe: "deny x", source: "50-local.json", editable: true },
+    { id: "bad id!", action: "allow" }, { id: "s", action: "maybe" }] }))
+  assert.equal(r.rules.length, 1)
+  assert.equal(JSON.parse(M.flipRuleLine(r.rules[0])).action, "allow")
+  assert.equal(M.deleteRuleLine("x y"), null)
+  assert.equal(M.viewRules(r.rules, "block").length, 1)
+  assert.equal(M.viewRules(r.rules, "allowed").length, 0)
+  assert.equal(M.parseControl('{"type":"rules-changed"}').type, "rules-changed")
+  assert.equal(M.nextView("alerts", 1, ["all", "alerts", "rules"]), "rules")
+  assert.equal(M.nextView("rules", 1, ["all", "alerts", "rules"]), "all")
+})

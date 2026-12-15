@@ -84,8 +84,10 @@ On [Omarchy](https://omarchy.org) this repository is also a shell plugin:
 - a **full-screen network console** (`Super + Ctrl + G`): every socket in a filterable
   table, views for threats / inbound / listening / outbound, the event timeline, and an
   inspector that tells the whole story of a socket or an event: the program (path,
-  parents, package), the other end (location, network owner, host name) and why it
-  scored what it did, with advice on what to check.
+  parents, package), the other end (location, network owner, host name), why it
+  scored what it did with advice on what to check, and – with the firewall on – whether
+  it is allowed or blocked, with **Allow** / **Block** to change that,
+- an **alert list**: click the red alert count for the last 50 alerts in full.
 
 Install the plugin and the daemon:
 
@@ -305,7 +307,10 @@ Pick what to remember – this address and port, the port anywhere, or anywhere 
 how long – this time only, until restart, or always (a rule in `50-local.json`) – then
 **Allow** or **Block**. Other questions the new rule already answers close by themselves.
 
-- Nobody answers within `ask_timeout` (30 s): `timeout_action` (deny).
+- Nobody answers within `ask_timeout` (60 s): `timeout_action` (deny). Not at the screen
+  all the time? **Wait** in the card stops the countdown; the question then stays open
+  for up to 10 minutes (the program may give up connecting sooner – the answer still
+  becomes a rule for next time).
 - No bar connected (nobody logged in, plugin not installed): `ask_fallback` (allow), so a
   boot or a headless machine is never stuck.
 - The bar talks to `/run/ssguard-pro/control.sock`, which only members of the
@@ -320,6 +325,7 @@ ssguard-pro rules list
 sudo ssguard-pro rules add allow --exe /usr/bin/ollama --port 443 --proto tcp
 sudo ssguard-pro rules add deny  --exe llama-server              # a command name is resolved
 sudo ssguard-pro rules add deny  --exe /usr/bin/curl --to 203.0.113.0/24 --for 2h
+sudo ssguard-pro rules add allow --exe /usr/bin/ollama --host registry.ollama.ai --port 443
 sudo ssguard-pro rules add allow --unit systemd-timesyncd.service --port 123 --proto udp
 sudo ssguard-pro rules delete <id>
 ssguard-pro rules test --exe /usr/bin/ollama --to 104.18.1.1 --port 443   # which rule decides?
@@ -332,7 +338,13 @@ every program), optionally a destination (`cidr`, `port`, `proto`) and optionall
 (`until`). When several match: more conditions win, then exe over unit over user, then
 the narrower network, and on a full tie deny beats allow. `00-system.json` (installed
 once, never overwritten) allows DNS, NTP and DHCP, so `default_action = deny` does not
-cut the network. Host names in rules arrive in phase 4.
+cut the network.
+
+A rule can also name hosts: `--host registry.ollama.ai` or `--host '*.githubusercontent.com'`
+(`"dest": {"host": …}`). The firewall learns names from the DNS answers this machine
+receives; names it never saw (DNS over TLS/HTTPS) simply do not match, so a host rule never
+lets through more than an address rule would. Prompts offer "this name" when one is known,
+and the console's **Rules** tab lists every rule – yours can be flipped or deleted there.
 
 As root, rule files (and every directory above them) must be owned by root and not
 writable by others, like the config file.

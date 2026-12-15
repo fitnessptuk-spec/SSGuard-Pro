@@ -10,8 +10,11 @@ in file-name order. A file holds {"rules": [ … ]}, a list, or a single rule:
 
 app  – one of exe (a path, * and ? allowed), unit (systemd unit), user (name or
        uid); left out or "any": every program
-dest – cidr/ip (one or a list), port (443, "8000-8100" or a list), proto
-       (tcp | udp); every part optional
+dest – cidr/ip (one or a list) or host (a name or a list: "registry.ollama.ai",
+       "*.githubusercontent.com" for every name under it), port (443,
+       "8000-8100" or a list), proto (tcp | udp); every part optional.
+       A host matches when the DNS answers this machine received named it for
+       the address (see dns.py); unseen answers (DNS over TLS/HTTPS) never match.
 until – optional end (ISO 8601); without it the rule never expires
 
 Precedence when several rules match: more conditions win; then exe over unit
@@ -55,6 +58,7 @@ class Rule:
     unit: str | None = None
     uid: int | None = None
     nets: tuple = ()
+    hosts: tuple = ()            # "name" or "*.suffix"
     ports: tuple = ()            # ((lo, hi), …)
     proto: str | None = None
     until: float | None = None
@@ -64,7 +68,7 @@ class Rule:
 
     @property
     def conditions(self) -> int:
-        return sum(1 for c in ((self.exe or self.unit or self.uid is not None), self.nets,
+        return sum(1 for c in ((self.exe or self.unit or self.uid is not None), self.nets or self.hosts,
                                self.ports, self.proto) if c)
 
     @property
@@ -92,6 +96,11 @@ class Rule:
             if not hits:
                 return None
             width = max(n.prefixlen / n.max_prefixlen for n in hits)
+        if self.hosts:
+            names = getattr(flow, "names", ()) or ()
+            if not any(host_matches(h, n) for h in self.hosts for n in names):
+                return None
+            width = 1.0                # a name is as narrow as an address
         if self.exe:
             exe = flow.exe or ""
             if not exe or not (exe == self.exe or fnmatch.fnmatchcase(exe, self.exe)):
@@ -105,7 +114,7 @@ class Rule:
     def describe(self) -> str:
         app = (f"exe {self.exe}" if self.exe else f"unit {self.unit}" if self.unit
                else f"user {_user(self.uid)}" if self.uid is not None else "any program")
-        dest = ", ".join(str(n) for n in self.nets) or "anywhere"
+        dest = ", ".join([str(n) for n in self.nets] + list(self.hosts)) or "anywhere"
         ports = ",".join(f"{lo}" if lo == hi else f"{lo}-{hi}" for lo, hi in self.ports)
         where = dest + (f" port {ports}" if ports else "") + (f" {self.proto}" if self.proto else "")
         return f"{self.action} {app} → {where}"
@@ -166,6 +175,24 @@ def _time(value) -> float:
     return dt.timestamp()
 
 
+def _host(value, rid: str) -> str:
+    from .dns import clean_name
+    if not isinstance(value, str):
+        raise RuleError(f"{rid}: dest.host must be text")
+    wild = value.strip().startswith("*.")
+    name = clean_name(value.strip()[2:] if wild else value)
+    if not name or (wild and "." not in name):
+        raise RuleError(f"{rid}: {value!r} is not a host name (a name, or *.example.com)")
+    return ("*." + name) if wild else name
+
+
+def host_matches(pattern: str, name: str) -> bool:
+    """registry.ollama.ai matches itself; *.example.com matches every name under example.com."""
+    if pattern.startswith("*."):
+        return name.endswith(pattern[1:])
+    return name == pattern
+
+
 def parse_rule(d, source: str = "") -> Rule:
     if not isinstance(d, dict):
         raise RuleError("a rule must be a JSON object")
@@ -200,9 +227,7 @@ def parse_rule(d, source: str = "") -> Rule:
     dest = d.get("dest", {})
     if not isinstance(dest, dict):
         raise RuleError(f"{rid}: dest must be an object")
-    if "host" in dest:
-        raise RuleError(f"{rid}: dest.host is not supported yet (host names arrive in phase 4) – use cidr")
-    extra = set(dest) - {"cidr", "ip", "port", "proto"}
+    extra = set(dest) - {"cidr", "ip", "host", "port", "proto"}
     if extra:
         raise RuleError(f"{rid}: unknown dest field(s) {', '.join(sorted(extra))}")
     addrs = []
@@ -214,6 +239,14 @@ def parse_rule(d, source: str = "") -> Rule:
         nets = tuple(ipaddress.ip_network(a, strict=False) for a in addrs)
     except (TypeError, ValueError) as e:
         raise RuleError(f"{rid}: bad address: {e}") from None
+    hosts = ()
+    if "host" in dest:
+        if addrs:
+            raise RuleError(f"{rid}: dest takes host or cidr/ip, not both")
+        val = dest["host"]
+        hosts = tuple(_host(h, rid) for h in (val if isinstance(val, list) else [val]))
+        if not hosts or len(hosts) > 64:
+            raise RuleError(f"{rid}: dest.host needs 1 to 64 names")
     if "port" in dest:
         try:
             ports = _ports(dest["port"])
@@ -231,7 +264,7 @@ def parse_rule(d, source: str = "") -> Rule:
         except RuleError as e:
             raise RuleError(f"{rid}: {e}") from None
     note = d.get("note", "")
-    return Rule(id=rid.strip(), action=action, exe=exe, unit=unit, uid=uid, nets=nets, ports=ports,
+    return Rule(id=rid.strip(), action=action, exe=exe, unit=unit, uid=uid, nets=nets, hosts=hosts, ports=ports,
                 proto=proto, until=until, note=note if isinstance(note, str) else "",
                 source=source, raw=d)
 
@@ -370,10 +403,57 @@ def add_rule(directory: str, rule: dict) -> Rule:
     return parsed
 
 
-def delete_rule(directory: str, rule_id: str) -> str:
-    """Remove a rule by id from whichever file holds it; returns the file name."""
+def _same_target(a: dict, b: dict) -> bool:
+    """Do two raw rules cover the same program and destination (whatever their action)?"""
+    norm = lambda v: json.dumps(v, sort_keys=True)
+    return norm(a.get("app", "any")) == norm(b.get("app", "any")) and \
+        norm(a.get("dest", {})) == norm(b.get("dest", {}))
+
+
+def replace_rule(directory: str, rule: dict):
+    """Set the decision for a program → destination: drop the local rules for exactly the
+    same program and destination (an allow next to a deny of equal weight would lose
+    to the deny), then add this one. Returns (the parsed rule, how many were dropped)."""
+    path = Path(directory).expanduser() / LOCAL_FILE
+    parsed = parse_rule(rule, LOCAL_FILE)
+    items = _read_doc(path)
+    keep = [it for it in items if not (isinstance(it, dict) and _same_target(it, rule))]
+    existing, _ = load_rules(directory, root_only=False)
+    dropped = {it.get("id") for it in items if it not in keep}
+    if any(r.id == parsed.id and r.id not in dropped for r in existing):
+        raise RuleError(f"a rule with id {parsed.id} already exists")
+    _write_doc(path, keep + [rule])
+    return parsed, len(items) - len(keep)
+
+
+def update_rule(directory: str, rule_id: str, action: str | None = None, note: str | None = None) -> Rule:
+    """Change a rule of 50-local.json in place: its action and/or note."""
+    path = Path(directory).expanduser() / LOCAL_FILE
+    items = _read_doc(path)
+    for i, it in enumerate(items):
+        if isinstance(it, dict) and it.get("id") == rule_id:
+            new = dict(it)
+            if action is not None:
+                new["action"] = action
+            if note is not None:
+                if note:
+                    new["note"] = note
+                else:
+                    new.pop("note", None)
+            parsed = parse_rule(new, LOCAL_FILE)
+            items[i] = new
+            _write_doc(path, items)
+            return parsed
+    raise RuleError(f"no rule with id {rule_id} in {LOCAL_FILE}")
+
+
+def delete_rule(directory: str, rule_id: str, only: str | None = None) -> str:
+    """Remove a rule by id from whichever file holds it (or only from file `only`);
+    returns the file name."""
     d = Path(directory).expanduser()
     for f in sorted(d.glob("*.json")):
+        if only is not None and f.name != only:
+            continue
         try:
             items = _read_doc(f)
         except (OSError, ValueError, RuleError):

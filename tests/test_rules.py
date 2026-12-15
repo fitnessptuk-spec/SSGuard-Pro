@@ -62,7 +62,10 @@ class ParseRuleTest(unittest.TestCase):
             {"id": "a", "action": "allow", "app": {"exe": "curl"}},       # relative path
             {"id": "a", "action": "allow", "app": {"exe": "/x", "unit": "y"}},
             {"id": "a", "action": "allow", "app": {"user": "no-such-user-xyz"}},
-            {"id": "a", "action": "allow", "dest": {"host": "example.com"}},
+            {"id": "a", "action": "allow", "dest": {"host": "<b>x</b>"}},
+            {"id": "a", "action": "allow", "dest": {"host": "*.com"}},
+            {"id": "a", "action": "allow", "dest": {"host": []}},
+            {"id": "a", "action": "allow", "dest": {"host": "a.b", "ip": "1.2.3.4"}},
             {"id": "a", "action": "allow", "dest": {"port": 0}},
             {"id": "a", "action": "allow", "dest": {"port": "90-80"}},
             {"id": "a", "action": "allow", "dest": {"port": True}},
@@ -77,9 +80,21 @@ class ParseRuleTest(unittest.TestCase):
             with self.assertRaises(RuleError, msg=d):
                 parse_rule(d)
 
-    def test_host_message_points_to_phase_4(self):
-        with self.assertRaisesRegex(RuleError, "phase 4"):
-            parse_rule({"id": "a", "action": "allow", "dest": {"host": "x"}})
+    def test_hosts(self):
+        r = parse_rule({"id": "a", "action": "deny", "app": {"exe": "/usr/bin/x"},
+                        "dest": {"host": ["Registry.Ollama.AI.", "*.cdn.example.com"], "port": 443}})
+        self.assertEqual(r.hosts, ("registry.ollama.ai", "*.cdn.example.com"))
+        f = lambda *names: SimpleNamespace(proto="tcp", daddr="1.2.3.4", dport=443, exe="/usr/bin/x",
+                                           unit="", uid=1, names=names)
+        self.assertIsNotNone(r.match(f("registry.ollama.ai")))
+        self.assertIsNotNone(r.match(f("other.name", "a.cdn.example.com")))
+        self.assertIsNone(r.match(f("cdn.example.com")))          # *. is what is under it
+        self.assertIsNone(r.match(f("evilregistry.ollama.ai.attacker.net")))
+        self.assertIsNone(r.match(f()))                            # no name known: no match
+        self.assertIn("registry.ollama.ai", r.describe())
+        # a host is as narrow as an address: it beats a port-only rule for the same program
+        broad = parse_rule({"id": "b", "action": "allow", "app": {"exe": "/usr/bin/x"}, "dest": {"port": 443}})
+        self.assertEqual(decide([broad, r], f("registry.ollama.ai")).rule.id, "a")
 
 
 class MatchTest(unittest.TestCase):
@@ -176,7 +191,7 @@ class FilesTest(unittest.TestCase):
         with self.assertRaisesRegex(RuleError, "already exists"):
             add_rule(self.dir, {"id": "one", "action": "allow"})
         with self.assertRaises(RuleError):
-            add_rule(self.dir, {"id": "three", "action": "allow", "dest": {"host": "x"}})
+            add_rule(self.dir, {"id": "three", "action": "allow", "dest": {"host": "<x>"}})
         self.assertEqual(delete_rule(self.dir, "one"), "50-local.json")
         self.assertEqual([r.id for r in load_rules(self.dir, root_only=False)[0]], ["two"])
         with self.assertRaises(RuleError):

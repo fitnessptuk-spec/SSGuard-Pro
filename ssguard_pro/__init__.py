@@ -6,4 +6,4 @@ ports, processes running from temp directories, deleted binaries) and alerts:
 coloured terminal, desktop notifications, a JSONL log and an optional hook.
 """
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"

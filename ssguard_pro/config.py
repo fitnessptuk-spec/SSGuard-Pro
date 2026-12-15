@@ -90,10 +90,11 @@ class Config:
     firewall_queue: int = 4242
     firewall_default: str = "allow"      # when no rule matches: allow | deny | ask
     firewall_fail_closed: bool = False   # enforce only: block when SSGuard Pro cannot answer
-    ask_timeout: float = 30.0            # s a prompt waits for an answer
+    ask_timeout: float = 60.0            # s a prompt waits for an answer
     ask_fallback: str = "allow"          # ask, but no bar is connected to ask
     timeout_action: str = "deny"         # ask, and nobody answered in time
     control_socket: str = field(default_factory=lambda: default_control_socket())
+    firewall_dns: bool = True            # learn names from DNS answers (host rules, prompts)
     rules_dir: str = field(default_factory=lambda: default_rules_dir())
 
 
@@ -234,6 +235,7 @@ def load_config(explicit=None) -> Config:
             print(f"[!] SSGuard Pro: {key} must be allow or deny – keeping {getattr(cfg, attr)}",
                   file=sys.stderr)
     cfg.control_socket = (fw.get("control_socket", cfg.control_socket) or "").strip()
+    cfg.firewall_dns = _truthy(fw.get("dns"), cfg.firewall_dns)
     cfg.firewall_fail_closed = _truthy(fw.get("fail_closed"), cfg.firewall_fail_closed)
     cfg.rules_dir = (fw.get("rules_dir", cfg.rules_dir) or "").strip() or default_rules_dir()
 

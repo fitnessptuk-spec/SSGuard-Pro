@@ -49,8 +49,52 @@ Item {
     return i >= 0 ? i : 0
   }
   readonly property var selected: rows.length > 0 ? rows[selectedIndex] : null
+  // the alert list (view "alerts"): newest first, filtered like the table
+  readonly property var alerts: view === "alerts" ? Model.viewAlerts(guard, query, shownLabels) : []
+  readonly property int alertCount: guard && guard.alerts ? guard.alerts.length : 0
+  property int alertIndex: 0
+  readonly property var selectedAlert: alerts.length > 0 ? alerts[Model.clampIndex(alertIndex, alerts.length)] : null
+  // the firewall's rules (view "rules")
+  readonly property var shownRules: view === "rules" ? Model.viewRules(fwlink.rules, query) : []
+  property int ruleIndex: 0
+  property string confirmDelete: ""          // id of the rule whose Delete was pressed once
   readonly property var events: Model.recentEvents(guard, 20)
-  readonly property var inspected: pinnedEvent !== null ? pinnedEvent : selected
+  readonly property var inspected: pinnedEvent !== null ? pinnedEvent : view === "alerts" ? selectedAlert : selected
+
+  // ───────────────────────── firewall (allow / block from the inspector) ─────────────────────────
+  // previews and tests reach the link through this
+  readonly property alias firewallLink: fwlink
+  FirewallLink {
+    id: fwlink
+    wanted: cv.firewallOn
+    rulesWanted: cv.view === "rules"
+    onRuleSet: function(result) {
+      cv.ruleFeedbackBad = false
+      cv.ruleFeedback = "\u{F012C}  " + strings.t(result.action === "deny" ? "fw.savedBlock" : "fw.savedAllow")
+                        .arg(result.describe)                     // md-check
+      feedbackTimer.restart()
+    }
+    onFailed: function(error) {
+      cv.ruleFeedbackBad = true
+      // a daemon older than the plugin does not know the newer messages
+      cv.ruleFeedback = error.indexOf("unknown message type") >= 0 ? strings.t("fw.oldDaemon") : error
+      feedbackTimer.restart()
+    }
+  }
+  readonly property bool firewallOn: !!(guard && guard.firewall && guard.firewall.active)
+  property string ruleFeedback: ""
+  property bool ruleFeedbackBad: false
+  Timer { id: feedbackTimer; interval: 8000; onTriggered: cv.ruleFeedback = "" }
+
+  function requestRule(action, target) {
+    let line = Model.setRuleLine(cv.inspected, action, target)
+    if (line === null) return
+    if (!fwlink.send(line)) {
+      cv.ruleFeedbackBad = true
+      cv.ruleFeedback = strings.t("fw.notConnected")
+      feedbackTimer.restart()
+    }
+  }
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
@@ -63,6 +107,9 @@ Item {
 
   function setView(name) {
     view = name
+    alertIndex = 0
+    ruleIndex = 0
+    confirmDelete = ""
     selectedKey = ""
     pinnedEvent = null
     table.positionViewAtBeginning()
@@ -70,6 +117,17 @@ Item {
 
   function select(index) {
     pinnedEvent = null
+    if (view === "rules") {
+      ruleIndex = Model.clampIndex(index, shownRules.length)
+      confirmDelete = ""
+      rulesList.positionViewAtIndex(ruleIndex, ListView.Contain)
+      return
+    }
+    if (view === "alerts") {
+      alertIndex = Model.clampIndex(index, alerts.length)
+      alertList.positionViewAtIndex(alertIndex, ListView.Contain)
+      return
+    }
     if (rows.length === 0) return
     let i = Model.clampIndex(index, rows.length)
     selectedKey = Model.rowKey(rows[i])
@@ -104,6 +162,10 @@ Item {
   // Open on a given event (the bar's HUD sends its timestamp and kind).
   function focusOn(request) {
     if (!request || typeof request !== "object" || !guard) return
+    if (request.view === "alerts") {
+      setView("alerts")
+      return
+    }
     if (typeof request.key === "string" && request.key !== "") {
       let all = Model.viewRows(guard, "all", "")
       if (Model.indexOfKey(all, request.key) >= 0) {
@@ -124,6 +186,32 @@ Item {
     }
   }
 
+  function currentIndex() {
+    if (view === "rules") return Model.clampIndex(ruleIndex, shownRules.length)
+    return view === "alerts" ? Model.clampIndex(alertIndex, alerts.length) : selectedIndex
+  }
+
+  // Delete twice (key or button) removes a rule; anything else in between cancels.
+  function deleteRule(rule) {
+    if (!rule || !rule.editable) return
+    if (confirmDelete !== rule.id) {
+      confirmDelete = rule.id
+      return
+    }
+    confirmDelete = ""
+    if (!fwlink.send(Model.deleteRuleLine(rule.id))) showRuleError(strings.t("fw.notConnected"))
+  }
+  function flipRule(rule) {
+    if (!rule || !rule.editable) return
+    confirmDelete = ""
+    if (!fwlink.send(Model.flipRuleLine(rule))) showRuleError(strings.t("fw.notConnected"))
+  }
+  function showRuleError(text) {
+    cv.ruleFeedbackBad = true
+    cv.ruleFeedback = text
+    feedbackTimer.restart()
+  }
+
   // Returns true when the key was used.
   function handleKey(event) {
     let page = Math.max(1, Math.floor(table.height / cv.rowHeight) - 1)
@@ -132,23 +220,25 @@ Item {
       else if (query !== "") setQuery("")
       else dismissRequested()
     } else if (event.key === Qt.Key_Backtab || (event.key === Qt.Key_Tab && (event.modifiers & Qt.ShiftModifier))) {
-      setView(Model.nextView(view, -1))
+      setView(Model.nextView(view, -1, tabViews))
     } else if (event.key === Qt.Key_Tab) {
-      setView(Model.nextView(view, 1))
+      setView(Model.nextView(view, 1, tabViews))
     } else if (Util.editsFilter(event, query)) {
       setQuery(Util.editedFilter(event, query))
     } else if (event.key === Qt.Key_Up) {
-      select(selectedIndex - 1)
+      select(currentIndex() - 1)
     } else if (event.key === Qt.Key_Down) {
-      select(selectedIndex + 1)
+      select(currentIndex() + 1)
     } else if (event.key === Qt.Key_PageUp) {
-      select(selectedIndex - page)
+      select(currentIndex() - page)
     } else if (event.key === Qt.Key_PageDown) {
-      select(selectedIndex + page)
+      select(currentIndex() + page)
     } else if (event.key === Qt.Key_Home && query === "") {
       select(0)
     } else if (event.key === Qt.Key_End && query === "") {
-      select(rows.length - 1)
+      select((view === "rules" ? shownRules.length : view === "alerts" ? alerts.length : rows.length) - 1)
+    } else if (event.key === Qt.Key_Delete && view === "rules") {
+      deleteRule(shownRules[currentIndex()])
     } else if (!filterInput.activeFocus && event.text && event.text.length === 1 && event.text.charCodeAt(0) >= 32
                && event.text.charCodeAt(0) !== 127
                && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))) {
@@ -194,8 +284,12 @@ Item {
     threats: "\u{F0026}",    // md-alert
     in: "\u{F072E}",
     listen: "\u{F07C5}",
-    out: "\u{F0737}"
+    out: "\u{F0737}",
+    alerts: "\u{F009E}",     // md-bell_ring
+    rules: "\u{F0565}"       // md-shield_check
   })
+  // the table's views, the alert list, and (with the firewall on) its rules
+  readonly property var tabViews: Model.VIEWS.concat(firewallOn ? ["alerts", "rules"] : ["alerts"])
 
   // table columns (the reasons column takes what is left)
   readonly property var columns: [
@@ -375,6 +469,15 @@ Item {
                 font.pixelSize: Style.font.heading
                 font.bold: true
                 elide: Text.ElideNone
+                // the alert count opens the alert list
+                MouseArea {
+                  anchors.fill: parent
+                  anchors.margins: -Style.space(4)
+                  enabled: stat.modelData.key === "alerts" && !cv.offline
+                  hoverEnabled: enabled
+                  cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                  onClicked: cv.setView("alerts")
+                }
               }
               Label {
                 text: strings.t("stat." + stat.modelData.key).toUpperCase()
@@ -553,12 +656,15 @@ Item {
         anchors.centerIn: parent
         spacing: Style.space(2)
         Repeater {
-          model: Model.VIEWS
+          model: cv.tabViews
           Rectangle {
             id: tab
             required property string modelData
             readonly property bool current: cv.view === modelData
-            readonly property color tabTone: modelData === "threats" && cv.counts.threats > 0 ? cv.levelColor(cv.guard.worstLevel) : cv.tone
+            readonly property bool hot: (modelData === "threats" && cv.counts.threats > 0)
+                                        || (modelData === "alerts" && cv.alertCount > 0)
+            readonly property color tabTone: !hot ? cv.tone
+                                             : modelData === "alerts" ? Commons.Color.urgent : cv.levelColor(cv.guard.worstLevel)
             width: tabContent.implicitWidth + Style.space(20)
             height: tabContent.implicitHeight + Style.space(10)
             radius: Style.space(4)
@@ -584,8 +690,9 @@ Item {
                 elide: Text.ElideNone
               }
               Label {
-                text: Commons.I18n.formatNumber(cv.counts[tab.modelData])
-                color: tab.modelData === "threats" && cv.counts.threats > 0 ? tab.tabTone : (tab.current ? cv.fg : cv.dim)
+                text: Commons.I18n.formatNumber(tab.modelData === "alerts" ? cv.alertCount
+                                              : tab.modelData === "rules" ? fwlink.rulesTotal : cv.counts[tab.modelData])
+                color: tab.hot ? tab.tabTone : (tab.current ? cv.fg : cv.dim)
                 font.pixelSize: Style.font.caption
                 font.bold: true
                 elide: Text.ElideNone
@@ -683,7 +790,7 @@ Item {
       anchors.topMargin: Style.space(12)
       anchors.left: parent.left
       anchors.right: parent.right
-      anchors.bottom: inspectorCard.top
+      anchors.bottom: cv.view === "rules" ? parent.bottom : inspectorCard.top
       anchors.bottomMargin: Style.space(12)
       radius: Style.space(6)
       color: Util.alpha(cv.fg, 0.02)
@@ -693,6 +800,7 @@ Item {
       // column headings
       Item {
         id: headings
+        visible: cv.view !== "alerts" && cv.view !== "rules"
         anchors.top: parent.top
         anchors.left: parent.left
         anchors.right: parent.right
@@ -714,8 +822,254 @@ Item {
         Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: cv.faint }
       }
 
+      // the firewall's rules: yours (50-local.json, "until restart") can be flipped or deleted
+      Item {
+        id: rulesPane
+        visible: cv.view === "rules"
+        anchors.fill: parent
+        anchors.margins: Style.space(4)
+
+        Label {
+          id: rulesHead
+          width: parent.width
+          leftPadding: Style.space(12)
+          topPadding: Style.space(6)
+          bottomPadding: Style.space(6)
+          text: cv.ruleFeedback !== "" ? cv.ruleFeedback
+                : !fwlink.connected ? strings.t("fw.notConnected")
+                : fwlink.ruleErrors.length > 0 ? strings.t("rules.errors").arg(fwlink.ruleErrors.join("  ·  "))
+                : strings.t("rules.hint")
+          color: cv.ruleFeedbackBad || !fwlink.connected || fwlink.ruleErrors.length > 0 ? Commons.Color.urgent
+                 : cv.ruleFeedback !== "" ? Commons.Color.accent : cv.dim
+          font.pixelSize: Style.font.caption
+          wrapMode: Text.Wrap
+        }
+
+        ListView {
+          id: rulesList
+          anchors.top: rulesHead.bottom
+          anchors.left: parent.left
+          anchors.right: parent.right
+          anchors.bottom: parent.bottom
+          clip: true
+          boundsBehavior: Flickable.StopAtBounds
+          spacing: Style.space(2)
+          model: cv.shownRules
+
+          delegate: Rectangle {
+            id: rl
+            required property var modelData
+            required property int index
+            readonly property bool isSelected: index === Model.clampIndex(cv.ruleIndex, cv.shownRules.length)
+            readonly property color tint: modelData.action === "deny" ? Commons.Color.urgent : Commons.Color.accent
+            width: rulesList.width
+            height: Math.max(rlCol.implicitHeight, rlButtons.height) + Style.space(14)
+            radius: Style.space(4)
+            color: isSelected ? Util.alpha(cv.tone, 0.12) : rlMouse.containsMouse ? Util.alpha(cv.fg, 0.05) : "transparent"
+            border.width: isSelected ? 1 : 0
+            border.color: Util.alpha(cv.tone, 0.5)
+            opacity: modelData.expired ? 0.5 : 1
+
+            MouseArea {
+              id: rlMouse
+              anchors.fill: parent
+              hoverEnabled: true
+              onClicked: cv.select(rl.index)
+            }
+            Chip {
+              id: rlChip
+              x: Style.space(12)
+              y: Style.space(8)
+              width: Style.space(70)
+              text: strings.t(rl.modelData.action === "deny" ? "fw.block" : "fw.allow").toUpperCase()
+              tint: rl.tint
+              strong: true
+            }
+            Column {
+              id: rlCol
+              x: rlChip.x + rlChip.width + Style.space(12)
+              y: Style.space(7)
+              width: rlButtons.x - x - Style.space(12)
+              spacing: Style.space(2)
+              Label {
+                width: parent.width
+                text: rl.modelData.describe
+                font.bold: true
+                wrapMode: Text.WrapAnywhere
+              }
+              Label {
+                width: parent.width
+                visible: rl.modelData.note !== ""
+                text: rl.modelData.note
+                color: cv.fg
+                font.pixelSize: Style.font.caption
+                wrapMode: Text.Wrap
+              }
+              Label {
+                width: parent.width
+                text: [rl.modelData.id,
+                       rl.modelData.source === "session" ? strings.t("rules.session") : rl.modelData.source,
+                       rl.modelData.created, rl.modelData.by,
+                       rl.modelData.until > 0 ? strings.t(rl.modelData.expired ? "rules.expired" : "rules.until")
+                         .arg(new Date(rl.modelData.until * 1000).toLocaleString(Qt.locale(Commons.I18n.formatLocale), "dd.MM.yyyy HH:mm")) : ""]
+                      .filter(function(x) { return x !== "" }).join("  ·  ")
+                color: cv.dim
+                font.pixelSize: Style.font.caption
+                wrapMode: Text.WrapAnywhere
+              }
+            }
+            Row {
+              id: rlButtons
+              anchors.right: parent.right
+              anchors.rightMargin: Style.space(10)
+              y: Style.space(7)
+              spacing: Style.space(6)
+              Label {
+                visible: !rl.modelData.editable
+                anchors.verticalCenter: parent.verticalCenter
+                text: "\u{F033E}  " + strings.t("rules.locked")       // md-lock
+                color: cv.dim
+                font.pixelSize: Style.font.caption
+              }
+              ActionChip {
+                visible: rl.modelData.editable
+                icon: rl.modelData.action === "deny" ? "\u{F0E1E}" : "\u{F0072}"      // md-check_bold / md-block_helper
+                text: strings.t(rl.modelData.action === "deny" ? "rules.makeAllow" : "rules.makeBlock")
+                tint: rl.modelData.action === "deny" ? Commons.Color.accent : Commons.Color.urgent
+                onActivated: cv.flipRule(rl.modelData)
+              }
+              ActionChip {
+                visible: rl.modelData.editable
+                icon: "\u{F01B4}"                                      // md-delete
+                text: cv.confirmDelete === rl.modelData.id ? strings.t("rules.sure") : strings.t("rules.delete")
+                tint: Commons.Color.urgent
+                onActivated: cv.deleteRule(rl.modelData)
+              }
+            }
+          }
+
+          Label {
+            anchors.centerIn: parent
+            visible: rulesList.count === 0
+            text: cv.query !== "" ? strings.t("console.noMatches").arg(cv.query) : strings.t("rules.none")
+            color: cv.dim
+            font.pixelSize: Style.font.body
+          }
+        }
+      }
+
+      // the alert list: every alert the daemon kept (newest first); a pick shows it below
+      ListView {
+        id: alertList
+        visible: cv.view === "alerts"
+        anchors.fill: parent
+        anchors.margins: Style.space(4)
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        model: cv.alerts
+        spacing: Style.space(2)
+
+        delegate: Rectangle {
+          id: al
+          required property var modelData
+          required property int index
+          readonly property bool isSelected: cv.pinnedEvent === null && index === Model.clampIndex(cv.alertIndex, cv.alerts.length)
+          readonly property color levelTone: cv.levelColor(modelData.level, modelData.score)
+          width: alertList.width
+          height: alCol.implicitHeight + Style.space(12)
+          radius: Style.space(4)
+          color: isSelected ? Util.alpha(levelTone, 0.14) : alMouse.containsMouse ? Util.alpha(cv.fg, 0.05) : "transparent"
+          border.width: isSelected ? 1 : 0
+          border.color: Util.alpha(levelTone, 0.6)
+
+          Rectangle {
+            x: Style.space(4)
+            width: 3
+            height: parent.height - Style.space(10)
+            anchors.verticalCenter: parent.verticalCenter
+            radius: 1
+            color: al.levelTone
+          }
+          Label {
+            id: alScore
+            x: Style.space(16)
+            y: Style.space(6)
+            width: Style.space(28)
+            text: String(al.modelData.score)
+            color: al.levelTone
+            font.pixelSize: Style.font.heading
+            font.bold: true
+          }
+          Column {
+            id: alCol
+            x: alScore.x + alScore.width + Style.space(10)
+            y: Style.space(6)
+            width: parent.width - x - Style.space(12)
+            spacing: Style.space(2)
+            Row {
+              width: parent.width
+              spacing: Style.space(10)
+              Label {
+                text: new Date(al.modelData.ts * 1000).toLocaleString(Qt.locale(Commons.I18n.formatLocale), "dd.MM HH:mm:ss")
+                color: cv.dim
+                elide: Text.ElideNone
+              }
+              Label {
+                text: strings.t("level." + al.modelData.level).toUpperCase()
+                color: al.levelTone
+                font.bold: true
+                elide: Text.ElideNone
+              }
+              Label {
+                text: al.modelData.process
+                font.bold: true
+                elide: Text.ElideNone
+              }
+              Label {
+                text: cv.dirGlyphs[al.modelData.direction] + " " + Model.endpoint(al.modelData.raddr, al.modelData.rport)
+                elide: Text.ElideNone
+              }
+              Chip { anchors.verticalCenter: parent.verticalCenter; text: al.modelData.peerInfo.cc; fontSize: Style.font.caption * 0.85 }
+            }
+            Label {
+              width: parent.width
+              visible: text !== ""
+              text: [Model.network(al.modelData.peerInfo), al.modelData.peerInfo.host, Model.place(al.modelData.peerInfo)]
+                    .filter(function(x) { return x !== "" }).join("  ·  ")
+              color: cv.dim
+              font.pixelSize: Style.font.caption
+              wrapMode: Text.Wrap
+            }
+            Label {
+              width: parent.width
+              text: al.modelData.reasons.join("  ·  ")
+              color: al.modelData.score >= 3 ? al.levelTone : cv.dim
+              font.pixelSize: Style.font.caption
+              wrapMode: Text.Wrap
+            }
+          }
+          MouseArea {
+            id: alMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: cv.select(al.index)
+          }
+        }
+
+        Label {
+          anchors.centerIn: parent
+          visible: alertList.count === 0
+          text: cv.query !== "" ? strings.t("console.noMatches").arg(cv.query) : strings.t("console.noAlerts")
+          horizontalAlignment: Text.AlignHCenter
+          color: cv.dim
+          font.pixelSize: Style.font.body
+        }
+      }
+
       ListView {
         id: table
+        visible: cv.view !== "alerts" && cv.view !== "rules"
         anchors.top: headings.bottom
         anchors.topMargin: Style.space(2)
         anchors.left: parent.left
@@ -860,10 +1214,12 @@ Item {
     // the inspector: the selected socket, or the event picked in the timeline
     Rectangle {
       id: inspectorCard
+      visible: cv.view !== "rules"
       anchors.left: parent.left
       anchors.right: parent.right
       anchors.bottom: parent.bottom
-      height: Style.space(296)
+      // tall enough that the details read whole; the columns scroll past that
+      height: Math.max(Style.space(296), parent.height * 0.46)
       radius: Style.space(6)
       readonly property color edge: cv.inspected && cv.inspected.score >= 3
                                     ? cv.levelColor(cv.inspected.level, cv.inspected.score) : cv.faint
@@ -885,9 +1241,14 @@ Item {
         anchors.margins: Style.space(16)
         visible: cv.inspected !== null
         item: cv.inspected
-        isEvent: cv.pinnedEvent !== null
-        stillOpen: cv.pinnedEvent === null || Model.rowForEvent(cv.guard, cv.pinnedEvent) !== null
+        isEvent: cv.pinnedEvent !== null || cv.view === "alerts"
+        stillOpen: !isEvent || Model.rowForEvent(cv.guard, cv.inspected) !== null
         nowSec: cv.nowSec
+        firewallOn: cv.firewallOn
+        canSetRule: Model.canSetRule(cv.guard, cv.inspected)
+        ruleFeedback: cv.ruleFeedback
+        ruleFeedbackBad: cv.ruleFeedbackBad
+        onRuleRequested: function(action, target) { cv.requestRule(action, target) }
       }
       Label {
         anchors.centerIn: parent

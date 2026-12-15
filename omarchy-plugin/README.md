@@ -27,7 +27,8 @@ With the daemon's firewall in `enforce` mode and `default_action = ask`, a conne
 no rule covers waits, and a card opens from the shield on its own: the program, the
 destination, what to remember (this address and port / the port anywhere / anywhere)
 and for how long (this time only / until restart / always), then **Allow** or **Block**.
-The countdown shows how long the connection waits before `timeout_action` decides.
+The countdown (60 s) shows how long the connection waits before `timeout_action`
+decides; **Wait** stops it, and the question stays open up to 10 minutes.
 The plugin talks to `/run/ssguard-pro/control.sock` (the `ssguard-pro` group) only while
 the daemon says it asks. The HUD's **Console** button opens the
 console, and **Live view** opens `ssguard-pro` in a terminal.
@@ -40,8 +41,8 @@ owner of the other end:
 | Key | |
 |---|---|
 | `↑` `↓` `PgUp` `PgDn` `Home` `End` | select a socket; the inspector below explains it |
-| `Tab` / `Shift+Tab` | switch view: All · Threats · Inbound · Listening · Outbound |
-| type | filter by process, address, port, reason, country, city, network owner, program path or package (`Backspace`, `Ctrl+U` to clear) |
+| `Tab` / `Shift+Tab` | switch view: All · Threats · Inbound · Listening · Outbound · Alerts · Rules |
+| type | filter by what the table shows – process, address, port, direction, reason, country, city, network owner, program path or package; every word must match (`Backspace`, `Ctrl+U` or `✕` to clear) |
 | click an event | inspect it in the timeline, even after its connection closed |
 | `Esc` | back to the table, clear the filter, then close |
 
@@ -55,8 +56,25 @@ The **inspector** tells the whole story of a socket or event:
 - **other end**: address and country, location, network owner (ASN), host name, service,
   when it was first seen; **Copy IP** and **Look up online** (opens ipinfo.io in your
   browser – only when you click it);
+- **firewall** (outbound, with the firewall on): what the rules decide – *Allowed*,
+  *Blocked* or *No rule* – and by which rule; **Allow** / **Block** for this address or
+  anywhere changes it from now on (a rule in `50-local.json` that replaces your earlier
+  one for the same program and destination);
 - **why this score**: every point with its reason and a plain explanation, then what to
   check.
+
+Nothing is cut short: text wraps, and a column with more than fits scrolls with the
+wheel (a fade at its bottom says there is more).
+
+**Alerts**: the red count in the threat card (or in the HUD) opens the alert list – the
+last 50 alerts with time, level, program, destination, network owner and every reason;
+pick one to see it whole in the inspector.
+
+**Rules** (with the firewall on): every rule in force, filtered by the same text box.
+Yours – `50-local.json` and answers "until restart" – can be flipped to Allow/Block or
+deleted (`Delete` or the button, twice to confirm); system rule files stay read-only.
+When DNS gave the address a name, prompts and the inspector offer "this name" first, so
+the rule follows the host across its addresses.
 
 The sidebar has the threat gauge with the stats, the activity of the last minutes and
 the event timeline. In the HUD, clicking a threat or an event opens the console on it.

@@ -12,12 +12,13 @@ import time
 import unittest
 from contextlib import redirect_stderr
 from pathlib import Path
+from unittest import mock
 
 from ssguard_pro.config import Config, load_config
 from ssguard_pro.control import MAX_LINE, ControlServer
-from ssguard_pro.firewall import Firewall, Flow, Prompt, rule_for_answer
+from ssguard_pro.firewall import MAX_HOLD, Firewall, Flow, Prompt, rule_for_answer, rule_from_request
 from ssguard_pro.nfqueue import Packet, Queued
-from ssguard_pro.rules import Decision, parse_rule
+from ssguard_pro.rules import Decision, load_rules, parse_rule, replace_rule
 from ssguard_pro.snapshot import Process
 from ssguard_pro.ui import firewall_line
 from ssguard_pro.watcher import decision_event
@@ -213,6 +214,126 @@ class AnswerTest(unittest.TestCase):
         self.assertEqual(shadow._verdict_for(q)[2].decision.action, "ask")
 
 
+class ConsoleControlTest(unittest.TestCase):
+    """hold (wait on a prompt) and set-rule (allow/block from the console)."""
+
+    def _fw(self, d):
+        fw = Firewall(mode="enforce", default_action="ask", rules_dir=d)
+        fw._sent = []
+        fw._send = lambda pid, action: fw._sent.append((pid, action))
+        return fw
+
+    def test_hold_stops_the_countdown(self):
+        fw = self._fw("")
+        f = _flow()
+        p = Prompt(id="p1", key=(f.app_key, f.daddr, f.dport, f.proto), flow=f, packets=[1],
+                   created=time.time(), expires=time.time() + 1, info={"id": "p1"})
+        fw._pending["p1"] = p
+        with redirect_stderr(io.StringIO()):
+            self.assertIsNone(fw.hold({"uid": 1000}, {"type": "hold", "id": "p1"}))
+        self.assertGreater(p.expires, time.time() + MAX_HOLD - 5)
+        self.assertTrue(p.info["held"])
+        fw._service_prompts()
+        self.assertEqual(fw._sent, [])                      # not timed out
+        self.assertEqual(fw.on_message({}, {"type": "hold", "id": "p9"})["type"], "error")
+
+    def test_rule_from_request(self):
+        r = rule_from_request({"action": "deny", "app": {"exe": "/usr/bin/curl"}, "target": "destination",
+                               "ip": "1.2.3.4", "port": 443, "proto": "tcp"})
+        self.assertEqual((r["action"], r["app"], r["dest"]),
+                         ("deny", {"exe": "/usr/bin/curl"}, {"ip": "1.2.3.4", "port": 443, "proto": "tcp"}))
+        r = rule_from_request({"action": "allow", "app": {"unit": "ollama.service"}, "target": "anywhere"})
+        self.assertNotIn("dest", r)
+        parse_rule(r)
+        for bad in ({"action": "maybe", "app": {"exe": "/x"}, "target": "anywhere"},
+                    {"action": "allow", "app": {"exe": "/usr/*"}, "target": "anywhere"},
+                    {"action": "allow", "app": {"exe": "relative"}, "target": "anywhere"},
+                    {"action": "allow", "app": {"exe": "/x", "unit": "y"}, "target": "anywhere"},
+                    {"action": "allow", "app": {"user": True}, "target": "anywhere"},
+                    {"action": "allow", "app": {"unit": "a b"}, "target": "anywhere"},
+                    {"action": "allow", "app": {"exe": "/x"}, "target": "destination", "ip": "nope",
+                     "port": 1, "proto": "tcp"},
+                    {"action": "allow", "app": {"exe": "/x"}, "target": "port", "port": 0, "proto": "tcp"},
+                    {"action": "allow", "app": {"exe": "/x"}, "target": "port", "port": 80, "proto": "icmp"},
+                    {"action": "allow", "app": "any", "target": "anywhere"}):
+            with self.assertRaises(ValueError, msg=bad):
+                rule_from_request(bad)
+
+    def test_set_rule_flips_allowed_and_blocked(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        fw = self._fw(d)
+        req = {"type": "set-rule", "action": "allow", "app": {"exe": "/usr/bin/ollama"},
+               "target": "destination", "ip": "104.18.1.1", "port": 443, "proto": "tcp"}
+        with redirect_stderr(io.StringIO()):
+            self.assertIsNone(fw.on_message({"uid": 1000}, req))
+            fw._service_prompts()
+            self.assertEqual(fw.status_for("tcp", "104.18.1.1", 443, exe="/usr/bin/ollama")["action"], "allow")
+            fw.on_message({"uid": 1000}, dict(req, action="deny"))
+            fw._service_prompts()
+        st = fw.status_for("tcp", "104.18.1.1", 443, exe="/usr/bin/ollama")
+        self.assertEqual(st["action"], "deny")
+        self.assertIn("/usr/bin/ollama", st["describe"])
+        rules, _ = load_rules(d, root_only=False)
+        self.assertEqual([r.action for r in rules], ["deny"])          # replaced, not stacked
+        # other programs and other destinations are untouched by it
+        self.assertEqual(fw.status_for("tcp", "104.18.1.1", 443, exe="/usr/bin/curl")["action"], "ask")
+        self.assertEqual(fw.on_message({}, dict(req, port=0))["type"], "error")
+
+    def test_replace_keeps_other_rules(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        base = {"app": {"exe": "/usr/bin/a"}, "dest": {"port": 443, "proto": "tcp"}}
+        replace_rule(d, dict(base, id="r1", action="allow"))
+        replace_rule(d, {"id": "r2", "action": "allow", "app": {"exe": "/usr/bin/b"}})
+        _, n = replace_rule(d, dict(base, id="r3", action="deny"))
+        self.assertEqual(n, 1)
+        rules, _ = load_rules(d, root_only=False)
+        self.assertEqual(sorted(r.id for r in rules), ["r2", "r3"])
+
+
+    def test_host_rules_list_update_delete(self):
+        from ssguard_pro.dns import TYPE_A
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        Path(d, "00-system.json").write_text(json.dumps({"rules": [{"id": "sys", "action": "allow",
+                                                                    "app": {"unit": "systemd-resolved.service"}}]}))
+        fw = self._fw(d)
+        fw._dns = object()                                   # as if the listener ran
+        fw.dns_map.learn(["registry.ollama.ai"], [("registry.ollama.ai", TYPE_A, "104.18.1.1", 300)])
+        req = {"type": "set-rule", "action": "deny", "app": {"exe": "/usr/bin/ollama"},
+               "target": "host", "host": "Registry.Ollama.AI", "port": 443, "proto": "tcp"}
+        self.assertEqual(fw.on_message({}, dict(req, host="<b>"))["type"], "error")
+        with redirect_stderr(io.StringIO()):
+            fw.on_message({"uid": 1000}, req)
+            fw._service_prompts()
+        st = fw.status_for("tcp", "104.18.1.1", 443, exe="/usr/bin/ollama")
+        self.assertEqual((st["action"], st["names"]), ("deny", ["registry.ollama.ai"]))
+        self.assertEqual(fw.status_for("tcp", "104.18.9.9", 443, exe="/usr/bin/ollama")["action"], "ask")
+        # the console's list: the system rule is read-only, ours is not
+        with mock.patch("ssguard_pro.firewall.load_rules", lambda dd: load_rules(dd, root_only=False)):
+            fw.reload_rules(force=True)
+            listed = {r["id"]: r for r in fw.list_rules()["rules"]}
+            mine = next(i for i in listed if i != "sys")
+            self.assertFalse(listed["sys"]["editable"])
+            self.assertTrue(listed[mine]["editable"])
+            with redirect_stderr(io.StringIO()):
+                fw.on_message({}, {"type": "update-rule", "id": mine, "action": "allow"})
+                fw._service_prompts()
+                self.assertEqual(fw.status_for("tcp", "104.18.1.1", 443, exe="/usr/bin/ollama")["action"], "allow")
+                fw.on_message({}, {"type": "delete-rule", "id": "sys"})   # not ours: refused
+                fw.on_message({}, {"type": "delete-rule", "id": mine})
+                fw._service_prompts()
+            self.assertEqual([r["id"] for r in fw.list_rules()["rules"]], ["sys"])
+        self.assertEqual(fw.on_message({}, {"type": "update-rule", "id": "x"})["type"], "error")
+        # a prompt answered "this name" writes a host rule
+        f = _flow()
+        f.names = ("registry.ollama.ai",)
+        self.assertEqual(rule_for_answer(f, "allow", "host", "x")["dest"],
+                         {"host": "registry.ollama.ai", "port": 443, "proto": "tcp"})
+        self.assertEqual(rule_for_answer(_flow(), "allow", "host", "x")["dest"]["ip"], "104.18.1.1")
+
+
 class RuleForAnswerTest(unittest.TestCase):
     def test_targets_and_app(self):
         r = rule_for_answer(_flow(), "allow", "destination", "x")
@@ -302,6 +423,22 @@ PROMPT_SCRIPT = textwrap.dedent(r'''
     say({"type": "verdict", "id": m["id"], "action": "allow", "scope": "session", "target": "anywhere"})
     msg("prompt-closed"); out["allowed"] = json.loads(p.communicate()[0])
     out["no_prompt_after_rule"] = json.loads(child(9090, 1).communicate()[0])
+    # "wait": the prompt outlives its 1.5 s countdown and still takes the answer
+    fw.session_rules = []                     # forget "allow anywhere" from above
+    p = child(7000, 8); m = msg("prompt")["prompt"]
+    say({"type": "hold", "id": m["id"]}); out["held"] = msg("prompt")["prompt"].get("held")
+    time.sleep(2.5)
+    say({"type": "verdict", "id": m["id"], "action": "deny", "scope": "once"})
+    out["held_how"] = msg("prompt-closed")["how"]; p.communicate()
+    # the console flips a program → destination between blocked and allowed
+    exe = os.path.realpath(sys.executable)
+    rule = {"type": "set-rule", "app": {"exe": exe}, "target": "destination", "ip": "10.9.9.2",
+            "port": 7100, "proto": "tcp"}
+    say(dict(rule, action="deny")); out["set_deny"] = msg("rule-set")["action"]
+    out["blocked"] = json.loads(child(7100, 3).communicate()[0])
+    say(dict(rule, action="allow")); out["set_allow"] = msg("rule-set")["replaced"]
+    out["unblocked"] = json.loads(child(7100, 1).communicate()[0])
+    out["status"] = fw.status_for("tcp", "10.9.9.2", 7100, exe=exe)["action"]
     fw.stop()
     out["left"] = subprocess.run(["nft", "list", "ruleset"], capture_output=True, text=True).stdout
     out["socket_gone"] = not os.path.exists(os.path.join(tmp, "control.sock"))
@@ -328,6 +465,9 @@ class PromptNetnsTest(unittest.TestCase):
         self.assertEqual((out["timeout_how"], out["timeout"]), ("timeout", "ECONNREFUSED"))
         self.assertEqual(out["allowed"], "timeout")             # allowed: it went out, nobody answers
         self.assertEqual(out["no_prompt_after_rule"], "timeout")
+        self.assertEqual((out["held"], out["held_how"]), (True, "user"))
+        self.assertEqual((out["set_deny"], out["blocked"]), ("deny", "ECONNREFUSED"))
+        self.assertEqual((out["set_allow"], out["unblocked"], out["status"]), (1, "timeout", "allow"))
         self.assertEqual((out["left"], out["socket_gone"]), ("", True))
 
 
